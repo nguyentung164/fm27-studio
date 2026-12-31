@@ -16,6 +16,7 @@ import {
   type EditorPositionCode,
   type EditorRoleProfile,
   type rankRolesForPosition,
+  type RolePhase,
 } from "../../utils/roleAttributes";
 import { normalizeSearch } from "../../utils/text";
 import {
@@ -98,6 +99,8 @@ export interface EntityThreeColumnAttrStageProps {
   setHighlightMuted: (v: boolean) => void;
   effectiveHighlightPos: EditorPositionCode | null;
   setHighlightPos: (p: EditorPositionCode | null) => void;
+  highlightPhase: RolePhase;
+  setHighlightPhase: (phase: RolePhase) => void;
   setHighlightRoleId: (id: string | null) => void;
   hideNonRoleAttrs: boolean;
   setHideNonRoleAttrs: React.Dispatch<React.SetStateAction<boolean>>;
@@ -125,6 +128,8 @@ export const EntityThreeColumnAttrStage: React.FC<
   setHighlightMuted,
   effectiveHighlightPos,
   setHighlightPos,
+  highlightPhase,
+  setHighlightPhase,
   setHighlightRoleId,
   hideNonRoleAttrs,
   setHideNonRoleAttrs,
@@ -382,6 +387,52 @@ export const EntityThreeColumnAttrStage: React.FC<
                       Vai trò
                     </span>
 
+                    {/* FM27 Dual-Phase Toggle: In-Possession (40 roles) vs Out-of-Possession (39 roles) */}
+                    <div
+                      role="group"
+                      aria-label="Pha chiến thuật FM27"
+                      className="surface-well p-0.5 rounded-xl inline-flex items-center gap-0.5 shrink-0"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={highlightPhase === "ip"}
+                        onClick={() => {
+                          if (highlightPhase !== "ip") {
+                            setHighlightPhase("ip");
+                            setHighlightRoleId(null);
+                            setShowRolePicker(false);
+                          }
+                        }}
+                        title="Vai trò Khi có bóng (In Possession — 40 vai trò FM27)"
+                        className={`h-7 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                          highlightPhase === "ip"
+                            ? "bg-accent-soft text-accent"
+                            : "ink-muted hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        Có bóng
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={highlightPhase === "oop"}
+                        onClick={() => {
+                          if (highlightPhase !== "oop") {
+                            setHighlightPhase("oop");
+                            setHighlightRoleId(null);
+                            setShowRolePicker(false);
+                          }
+                        }}
+                        title="Vai trò Khi không bóng (Out of Possession — 39 vai trò FM27)"
+                        className={`h-7 px-2 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                          highlightPhase === "oop"
+                            ? "bg-accent-soft text-accent"
+                            : "ink-muted hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        Không bóng
+                      </button>
+                    </div>
+
                     {/* Custom Zero-Border Frosted-Glass Role Selector */}
                     <div ref={rolePickerRef} className="relative">
                       <button
@@ -429,7 +480,11 @@ export const EntityThreeColumnAttrStage: React.FC<
                               </span>
                               {activePosMeta && (
                                 <span className="text-[10px] font-semibold ink-muted">
-                                  ({activePosMeta.fmLabel})
+                                  ({activePosMeta.fmLabel} ·{" "}
+                                  {highlightPhase === "oop"
+                                    ? "Không bóng"
+                                    : "Có bóng"}
+                                  )
                                 </span>
                               )}
                             </div>
@@ -463,7 +518,7 @@ export const EntityThreeColumnAttrStage: React.FC<
                                   >
                                     {/* Role Code Anchor Badge */}
                                     <span
-                                      className={`w-11 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-bold tracking-wide shrink-0 ${
+                                      className={`w-12 h-7 rounded-lg flex items-center justify-center text-[10px] font-bold tracking-wide shrink-0 ${
                                         isCurrent
                                           ? "bg-accent"
                                           : "surface-elevated ink-secondary"

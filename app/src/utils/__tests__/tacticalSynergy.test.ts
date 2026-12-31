@@ -147,7 +147,7 @@ function buildElite4231Assignments(
       position: "GK",
       age: 30,
       isGoalkeeper: true,
-      roleId: "SK",
+      roleId: "BPGK",
       attrs: { reflexes: 17, oneOnOnes: 17, communication: 16, leadership: 15, teamwork: 15 },
     },
     DL: {
@@ -165,7 +165,7 @@ function buildElite4231Assignments(
       name: "Virgil van Dijk",
       position: "DC",
       age: 31,
-      roleId: "BPD",
+      roleId: "BPCB",
       attrs: {
         marking: 17,
         tackling: 17,
@@ -187,7 +187,7 @@ function buildElite4231Assignments(
       name: "William Saliba",
       position: "DC",
       age: 23,
-      roleId: "CD",
+      roleId: "CB",
       attrs: {
         marking: 16,
         tackling: 16,
@@ -239,7 +239,7 @@ function buildElite4231Assignments(
       name: "Declan Rice",
       position: "DM",
       age: 25,
-      roleId: "BWM",
+      roleId: "DM",
       attrs: {
         tackling: 17,
         positioning: 16,
@@ -322,7 +322,7 @@ function buildElite4231Assignments(
       name: "Erling Haaland",
       position: "ST",
       age: 24,
-      roleId: "AF",
+      roleId: "CF",
       attrs: {
         finishing: 18,
         offTheBall: 18,
@@ -536,10 +536,10 @@ describe("tacticalSynergy — 6-axis FM27 tactical chemistry engine", () => {
         }),
         roleId: "IWB",
       },
-      DM: { player: makePlayer({ refKey: "m1", uid: 7, name: "Anchor", position: "DM", attrs: makeAttrs(15) }), roleId: "A" },
-      MCL: { player: makePlayer({ refKey: "m2", uid: 8, name: "Mez", position: "MC", attrs: makeAttrs(15) }), roleId: "MEZ" },
-      MCR: { player: makePlayer({ refKey: "m3", uid: 9, name: "BBM", position: "MC", attrs: makeAttrs(15) }), roleId: "BBM" },
-      STL: { player: makePlayer({ refKey: "s1", uid: 10, name: "AF1", position: "ST", attrs: makeAttrs(15) }), roleId: "AF" },
+      DM: { player: makePlayer({ refKey: "m1", uid: 7, name: "Holding DM", position: "DM", attrs: makeAttrs(15) }), roleId: "HB" },
+      MCL: { player: makePlayer({ refKey: "m2", uid: 8, name: "Channel Mid", position: "MC", attrs: makeAttrs(15) }), roleId: "CHM" },
+      MCR: { player: makePlayer({ refKey: "m3", uid: 9, name: "Central Mid", position: "MC", attrs: makeAttrs(15) }), roleId: "CM" },
+      STL: { player: makePlayer({ refKey: "s1", uid: 10, name: "CHF1", position: "ST", attrs: makeAttrs(15) }), roleId: "CHF" },
       STR: { player: makePlayer({ refKey: "s2", uid: 11, name: "CF1", position: "ST", attrs: makeAttrs(15) }), roleId: "CF" },
     };
 
@@ -585,11 +585,11 @@ describe("tacticalSynergy — 6-axis FM27 tactical chemistry engine", () => {
   it("flags midfield with zero creative passer / playmaker", () => {
     const assignments = buildElite4231Assignments({
       DML: {
-        roleId: "A",
+        roleId: "HB",
         attrOverrides: { passing: 9, vision: 8, decisions: 10, composure: 10, tackling: 17, positioning: 16 },
       },
       DMR: {
-        roleId: "BWM",
+        roleId: "DM",
         attrOverrides: { passing: 10, vision: 9, decisions: 10, composure: 10, tackling: 17, aggression: 16 },
       },
       AMC: {
@@ -637,7 +637,7 @@ describe("tacticalSynergy — 6-axis FM27 tactical chemistry engine", () => {
     const assignments = buildElite4231Assignments({
       AML: { roleId: "W", attrOverrides: { finishing: 9, offTheBall: 10, composure: 10 } },
       ST: {
-        roleId: "AF",
+        roleId: "CF",
         attrOverrides: { finishing: 9, offTheBall: 10, composure: 9, pace: 11 },
       },
     });

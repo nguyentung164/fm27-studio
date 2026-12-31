@@ -913,9 +913,105 @@ fn emit_bepinex_progress(
     );
 }
 
+pub fn bepinex_cfg_path_for_game_root(game_root: &Path) -> PathBuf {
+    game_root.join("BepInEx").join("config").join("BepInEx.cfg")
+}
+
+/// Updates or creates `<game_root>\BepInEx\config\BepInEx.cfg` so `[Logging.Console]`
+/// has `Enabled = false` (when `hide_console == true`) or `Enabled = true`.
+pub fn configure_bepinex_console_visibility(
+    game_root: &Path,
+    hide_console: bool,
+) -> Result<(), String> {
+    if !game_root.join("fm.exe").is_file() {
+        return Err(format!(
+            "Không tìm thấy fm.exe trong '{}'.",
+            game_root.display()
+        ));
+    }
+    let cfg_path = bepinex_cfg_path_for_game_root(game_root);
+    if let Some(parent) = cfg_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Không thể tạo thư mục cấu hình BepInEx: {e}"))?;
+    }
+
+    let enabled_val = if hide_console { "false" } else { "true" };
+    let next_content = if cfg_path.is_file() {
+        let existing = fs::read_to_string(&cfg_path)
+            .map_err(|e| format!("Không thể đọc BepInEx.cfg: {e}"))?;
+        let line_ending = if existing.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut in_console_section = false;
+        let mut found_section = false;
+        let mut replaced_enabled = false;
+
+        for raw_line in existing.lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                if in_console_section && !replaced_enabled {
+                    out_lines.push(format!("Enabled = {enabled_val}"));
+                    replaced_enabled = true;
+                }
+                let is_target = trimmed.eq_ignore_ascii_case("[Logging.Console]");
+                in_console_section = is_target;
+                if is_target {
+                    found_section = true;
+                }
+                out_lines.push(raw_line.to_string());
+                continue;
+            }
+
+            if in_console_section && !replaced_enabled {
+                if let Some((key, _val)) = trimmed.split_once('=') {
+                    if key.trim().eq_ignore_ascii_case("Enabled") {
+                        out_lines.push(format!("Enabled = {enabled_val}"));
+                        replaced_enabled = true;
+                        continue;
+                    }
+                }
+            }
+
+            out_lines.push(raw_line.to_string());
+        }
+
+        if in_console_section && !replaced_enabled {
+            out_lines.push(format!("Enabled = {enabled_val}"));
+        } else if !found_section {
+            if !out_lines.is_empty() && !out_lines.last().is_some_and(|l| l.trim().is_empty()) {
+                out_lines.push(String::new());
+            }
+            out_lines.push("[Logging.Console]".to_string());
+            out_lines.push(format!("Enabled = {enabled_val}"));
+        }
+
+        let mut joined = out_lines.join(line_ending);
+        joined.push_str(line_ending);
+        joined
+    } else {
+        format!("[Logging.Console]\r\nEnabled = {enabled_val}\r\n")
+    };
+
+    fs::write(&cfg_path, next_content)
+        .map_err(|e| format!("Không thể ghi BepInEx.cfg: {e}"))?;
+    Ok(())
+}
+
+pub fn set_bepinex_console_hidden_sync(hide_console: bool) -> Result<bool, String> {
+    let Some((game_root, _source)) = game_launcher::resolve_game_root_and_source() else {
+        return Err("Chưa tìm thấy thư mục cài đặt Football Manager 27.".to_string());
+    };
+    configure_bepinex_console_visibility(&game_root, hide_console)?;
+    Ok(hide_console)
+}
+
 #[cfg(target_os = "windows")]
 pub async fn install_bepinex_and_bridge_async(
     app: AppHandle,
+    hide_console: Option<bool>,
 ) -> Result<InstallBepInExResult, String> {
     use futures_util::StreamExt;
 
@@ -1036,6 +1132,7 @@ pub async fn install_bepinex_and_bridge_async(
     let zip_for_blocking = temp_zip.clone();
     let root_for_blocking = game_root.clone();
     let app_for_blocking = app.clone();
+    let should_hide_console = hide_console.unwrap_or(false);
 
     let install_outcome = tauri::async_runtime::spawn_blocking(move || {
         let extract_res = extract_bepinex_zip_safe(
@@ -1045,6 +1142,10 @@ pub async fn install_bepinex_and_bridge_async(
         );
         let _ = fs::remove_file(&zip_for_blocking);
         extract_res?;
+
+        if should_hide_console {
+            let _ = configure_bepinex_console_visibility(&root_for_blocking, true);
+        }
 
         emit_bepinex_progress(
             &app_for_blocking,
@@ -1107,6 +1208,7 @@ pub async fn install_bepinex_and_bridge_async(
 #[cfg(not(target_os = "windows"))]
 pub async fn install_bepinex_and_bridge_async(
     _app: AppHandle,
+    _hide_console: Option<bool>,
 ) -> Result<InstallBepInExResult, String> {
     Err("Tự động cài đặt BepInEx 6 hiện chỉ hỗ trợ trên Windows.".to_string())
 }
@@ -1541,6 +1643,45 @@ mod tests {
             .expect("verified BepInEx archive should extract cleanly");
         assert_eq!(count, 4);
         assert!(is_bepinex_installed(&game_root));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configures_bepinex_console_visibility_cleanly() {
+        let dir = temp_sync_dir("bepinex_console_cfg");
+        let game_root = dir.join("FM27");
+        fs::create_dir_all(&game_root).unwrap();
+        fs::write(game_root.join("fm.exe"), b"MZfm").unwrap();
+
+        // 1. Creates new BepInEx.cfg with Enabled = false.
+        configure_bepinex_console_visibility(&game_root, true)
+            .expect("should create BepInEx.cfg");
+        let cfg_path = bepinex_cfg_path_for_game_root(&game_root);
+        let content1 = fs::read_to_string(&cfg_path).unwrap();
+        assert!(content1.contains("[Logging.Console]"));
+        assert!(content1.contains("Enabled = false"));
+
+        // 2. Updates existing Enabled = false back to true while preserving other sections.
+        fs::write(
+            &cfg_path,
+            "[Chainloader]\r\nHideManagerGameObject = false\r\n\r\n[Logging.Console]\r\nEnabled = true\r\nLogLevels = Fatal, Error\r\n",
+        )
+        .unwrap();
+        configure_bepinex_console_visibility(&game_root, true)
+            .expect("should toggle existing Enabled = true to false");
+        let content2 = fs::read_to_string(&cfg_path).unwrap();
+        assert!(content2.contains("HideManagerGameObject = false"));
+        assert!(content2.contains("Enabled = false"));
+        assert!(content2.contains("LogLevels = Fatal, Error"));
+        assert!(!content2.contains("Enabled = true"));
+
+        // 3. Re-enables console when hide_console = false.
+        configure_bepinex_console_visibility(&game_root, false)
+            .expect("should toggle Enabled back to true");
+        let content3 = fs::read_to_string(&cfg_path).unwrap();
+        assert!(content3.contains("Enabled = true"));
+        assert!(!content3.contains("Enabled = false"));
 
         let _ = fs::remove_dir_all(&dir);
     }

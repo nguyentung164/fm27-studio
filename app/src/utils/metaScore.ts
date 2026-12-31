@@ -377,7 +377,7 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
     id: "builtin_gegenpress",
     name: "Gegenpress Cường độ cao",
     description:
-      "Tối ưu pressing tầm cao toàn sân: đẩy mạnh Thể lực, Cần cù, Tốc độ, Tăng tốc, Phán đoán, Đồng đội, Quyết liệt và Sweeper Keeper băng ra cắt bóng.",
+      "Tối ưu pressing tầm cao toàn sân: đẩy mạnh Thể lực, Cần cù, Tốc độ, Tăng tốc, Phán đoán, Đồng đội, Quyết liệt và Thủ môn quét (OOP Sweeper Keeper) băng ra cắt bóng.",
     positionGroup: "ALL",
     weights: {
       pace: 4.5,

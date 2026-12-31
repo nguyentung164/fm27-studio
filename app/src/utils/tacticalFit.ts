@@ -3,68 +3,23 @@ import type {
   SquadPlayer,
   TacticsGridCell,
 } from "../types";
+import {
+  FM27_IP_ROLES,
+  getFm27IpCodesForPosition,
+  type AttrKey,
+  type CanonicalPos,
+  type Fm27IpRoleCode,
+  type PlayerAttrs,
+  type PositionGroup,
+} from "./fm27Roles";
 import { extractCanonicalPositionTokens } from "./scoutQueryBuilder";
 import { normalizeSearch } from "./text";
 
 // ============================================================================
-// FM27 Tactical Fit, Role Ratings & Optimal Best XI Engine (v6.0)
+// FM27 Tactical Fit, Role Ratings & Optimal Best XI Engine (v7.4 — 40 FM27 IP Roles)
 // ============================================================================
 
-export interface PlayerAttrs {
-  // Technical (14)
-  finishing: number;
-  firstTouch: number;
-  passing: number;
-  dribbling: number;
-  technique: number;
-  crossing: number;
-  tackling: number;
-  marking: number;
-  heading: number;
-  longShots: number;
-  corners: number;
-  freeKickTaking: number;
-  penaltyTaking: number;
-  longThrows: number;
-  // Mental (14)
-  anticipation: number;
-  bravery: number;
-  composure: number;
-  concentration: number;
-  decisions: number;
-  determination: number;
-  flair: number;
-  leadership: number;
-  offTheBall: number;
-  positioning: number;
-  teamwork: number;
-  vision: number;
-  workRate: number;
-  aggression: number;
-  // Physical (8)
-  acceleration: number;
-  agility: number;
-  balance: number;
-  jumpingReach: number;
-  naturalFitness: number;
-  pace: number;
-  stamina: number;
-  strength: number;
-  // Goalkeeping (11)
-  reflexes: number;
-  oneOnOnes: number;
-  handling: number;
-  aerialReach: number;
-  commandOfArea: number;
-  communication: number;
-  kicking: number;
-  throwing: number;
-  rushingOut: number;
-  eccentricity: number;
-  punching: number;
-}
-
-export type AttrKey = keyof PlayerAttrs;
+export type { AttrKey, CanonicalPos, PlayerAttrs, PositionGroup };
 
 export const ATTR_LABELS_VI: Record<AttrKey, string> = {
   // Technical
@@ -175,22 +130,6 @@ export interface TacticsTeamOption {
   playerCount: number;
 }
 
-export type CanonicalPos =
-  | "GK"
-  | "DL"
-  | "DC"
-  | "DR"
-  | "WBL"
-  | "WBR"
-  | "DM"
-  | "ML"
-  | "MC"
-  | "MR"
-  | "AML"
-  | "AMC"
-  | "AMR"
-  | "ST";
-
 export type PositionSlotCode =
   | "GK"
   | "DL"
@@ -217,43 +156,7 @@ export type PositionSlotCode =
   | "ST"
   | "STR";
 
-export type PositionGroup =
-  | "GK"
-  | "CB"
-  | "FB"
-  | "WB"
-  | "DM"
-  | "CM"
-  | "AM"
-  | "W"
-  | "ST";
-
-export type RoleId =
-  | "GK"
-  | "SK"
-  | "CD"
-  | "BPD"
-  | "WCB"
-  | "FB"
-  | "WB"
-  | "IWB"
-  | "DM"
-  | "DLP"
-  | "BWM"
-  | "A"
-  | "BBM"
-  | "MEZ"
-  | "CM"
-  | "AP"
-  | "SS"
-  | "W"
-  | "IW"
-  | "IF"
-  | "AF"
-  | "PF"
-  | "DLF"
-  | "CF"
-  | "TF";
+export type RoleId = Fm27IpRoleCode;
 
 export interface TacticalRoleDef {
   id: RoleId;
@@ -269,8 +172,8 @@ export interface TacticalRoleDef {
 }
 
 function buildNormalizedWeights(
-  keyAttrs: AttrKey[],
-  preferredAttrs: AttrKey[]
+  keyAttrs: readonly AttrKey[],
+  preferredAttrs: readonly AttrKey[]
 ): Partial<Record<AttrKey, number>> {
   const raw: Partial<Record<AttrKey, number>> = {};
   let sum = 0;
@@ -295,730 +198,41 @@ function buildNormalizedWeights(
   return normalized;
 }
 
-function defineRole(input: {
-  id: RoleId;
-  nameVi: string;
-  nameEn: string;
-  descriptionVi: string;
-  group: PositionGroup;
-  compatiblePositions: CanonicalPos[];
-  keyAttrs: AttrKey[];
-  preferredAttrs: AttrKey[];
-}): TacticalRoleDef {
-  return {
-    id: input.id,
-    code: input.id,
-    nameVi: input.nameVi,
-    nameEn: input.nameEn,
-    descriptionVi: input.descriptionVi,
-    group: input.group,
-    compatiblePositions: input.compatiblePositions,
-    keyAttrs: input.keyAttrs,
-    preferredAttrs: input.preferredAttrs,
-    weights: buildNormalizedWeights(input.keyAttrs, input.preferredAttrs),
-  };
-}
-
-// 25 Authentic Football Manager Tactical Roles
-export const TACTICAL_ROLES: Record<RoleId, TacticalRoleDef> = {
-  // Goalkeepers
-  GK: defineRole({
-    id: "GK",
-    nameVi: "Thủ môn cổ điển",
-    nameEn: "Goalkeeper",
-    descriptionVi:
-      "Tập trung cản phá chắc chắn trong vòng cấm, phát bóng an toàn và làm chủ bóng bổng.",
-    group: "GK",
-    compatiblePositions: ["GK"],
-    keyAttrs: [
-      "agility",
-      "reflexes",
-      "handling",
-      "aerialReach",
-      "commandOfArea",
-      "communication",
-      "positioning",
-      "concentration",
-    ],
-    preferredAttrs: ["kicking", "throwing", "oneOnOnes", "anticipation", "decisions"],
-  }),
-  SK: defineRole({
-    id: "SK",
-    nameVi: "Thủ môn quét",
-    nameEn: "Sweeper Keeper",
-    descriptionVi:
-      "Băng ra cắt bóng sau lưng hàng thủ dâng cao, xử lý bóng bằng chân và phát động tấn công.",
-    group: "GK",
-    compatiblePositions: ["GK"],
-    keyAttrs: [
-      "reflexes",
-      "oneOnOnes",
-      "rushingOut",
-      "kicking",
-      "commandOfArea",
-      "anticipation",
-      "composure",
-      "concentration",
-      "agility",
-    ],
-    preferredAttrs: [
-      "passing",
-      "firstTouch",
-      "vision",
-      "decisions",
-      "acceleration",
-      "handling",
-      "throwing",
-    ],
-  }),
-
-  // Centre-Backs
-  CD: defineRole({
-    id: "CD",
-    nameVi: "Trung vệ cổ điển",
-    nameEn: "Central Defender",
-    descriptionVi:
-      "Chặn đứng tiền đạo đối phương, thắng tranh chấp tay đôi và không chiến vững vàng.",
-    group: "CB",
-    compatiblePositions: ["DC"],
-    keyAttrs: [
-      "heading",
-      "marking",
-      "tackling",
-      "positioning",
-      "jumpingReach",
-      "strength",
-    ],
-    preferredAttrs: [
-      "aggression",
-      "anticipation",
-      "bravery",
-      "composure",
-      "concentration",
-      "decisions",
-      "pace",
-    ],
-  }),
-  BPD: defineRole({
-    id: "BPD",
-    nameVi: "Trung vệ phát động",
-    nameEn: "Ball Playing Defender",
-    descriptionVi:
-      "Phòng ngự chắc chắn đồng thời tung ra đường chuyền xuyên tuyến phát động từ tuyến dưới.",
-    group: "CB",
-    compatiblePositions: ["DC"],
-    keyAttrs: [
-      "heading",
-      "marking",
-      "passing",
-      "tackling",
-      "composure",
-      "positioning",
-      "jumpingReach",
-      "strength",
-    ],
-    preferredAttrs: [
-      "firstTouch",
-      "technique",
-      "anticipation",
-      "bravery",
-      "concentration",
-      "decisions",
-      "vision",
-      "pace",
-    ],
-  }),
-  WCB: defineRole({
-    id: "WCB",
-    nameVi: "Trung vệ lệch cánh",
-    nameEn: "Wide Centre-Back",
-    descriptionVi:
-      "Trung vệ biên trong sơ đồ 3 hậu vệ, sẵn sàng dâng cao chồng cánh và kéo bóng dọc biên.",
-    group: "CB",
-    compatiblePositions: ["DC", "DL", "DR"],
-    keyAttrs: [
-      "heading",
-      "marking",
-      "tackling",
-      "positioning",
-      "jumpingReach",
-      "strength",
-      "pace",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "crossing",
-      "dribbling",
-      "passing",
-      "anticipation",
-      "composure",
-      "decisions",
-      "workRate",
-      "acceleration",
-    ],
-  }),
-
-  // Full-Backs & Wing-Backs
-  FB: defineRole({
-    id: "FB",
-    nameVi: "Hậu vệ cánh",
-    nameEn: "Full-Back",
-    descriptionVi:
-      "Cân bằng giữa phòng ngự biên kỷ luật và dâng lên hỗ trợ tạt bóng khi có khoảng trống.",
-    group: "FB",
-    compatiblePositions: ["DL", "DR", "WBL", "WBR"],
-    keyAttrs: [
-      "marking",
-      "tackling",
-      "anticipation",
-      "concentration",
-      "positioning",
-      "teamwork",
-    ],
-    preferredAttrs: [
-      "crossing",
-      "passing",
-      "decisions",
-      "workRate",
-      "acceleration",
-      "pace",
-      "stamina",
-    ],
-  }),
-  WB: defineRole({
-    id: "WB",
-    nameVi: "Wing-Back",
-    nameEn: "Wing-Back",
-    descriptionVi:
-      "Lên công về thủ toàn hành lang biên, đòi hỏi thể lực bền bỉ, tốc độ và khả năng tạt bóng.",
-    group: "WB",
-    compatiblePositions: ["WBL", "WBR", "DL", "DR"],
-    keyAttrs: [
-      "crossing",
-      "dribbling",
-      "marking",
-      "tackling",
-      "offTheBall",
-      "teamwork",
-      "workRate",
-      "acceleration",
-      "pace",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "firstTouch",
-      "passing",
-      "technique",
-      "anticipation",
-      "decisions",
-      "positioning",
-      "agility",
-      "balance",
-    ],
-  }),
-  IWB: defineRole({
-    id: "IWB",
-    nameVi: "Hậu vệ cánh bó trong",
-    nameEn: "Inverted Wing-Back",
-    descriptionVi:
-      "Bó vào trung lộ khi kiểm soát bóng để tạo quân số áp đảo ở tuyến giữa và chia bài.",
-    group: "FB",
-    compatiblePositions: ["DL", "DR", "WBL", "WBR", "DM"],
-    keyAttrs: [
-      "firstTouch",
-      "passing",
-      "tackling",
-      "decisions",
-      "positioning",
-      "teamwork",
-      "workRate",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "dribbling",
-      "marking",
-      "technique",
-      "anticipation",
-      "composure",
-      "concentration",
-      "offTheBall",
-      "vision",
-      "acceleration",
-      "agility",
-    ],
-  }),
-
-  // Defensive Midfielders
-  DM: defineRole({
-    id: "DM",
-    nameVi: "Tiền vệ trụ",
-    nameEn: "Defensive Midfielder",
-    descriptionVi:
-      "Lá chắn trước bộ tứ vệ, thu hồi bóng, bịt khoảng trống và luân chuyển bóng đơn giản.",
-    group: "DM",
-    compatiblePositions: ["DM", "MC"],
-    keyAttrs: [
-      "tackling",
-      "anticipation",
-      "concentration",
-      "positioning",
-      "teamwork",
-    ],
-    preferredAttrs: [
-      "marking",
-      "passing",
-      "aggression",
-      "composure",
-      "decisions",
-      "workRate",
-      "stamina",
-      "strength",
-    ],
-  }),
-  DLP: defineRole({
-    id: "DLP",
-    nameVi: "Kiến thiết lùi sâu",
-    nameEn: "Deep-Lying Playmaker",
-    descriptionVi:
-      "Nhạc trưởng điều tiết nhịp độ từ tuyến dưới bằng nhãn quan sắc bén và đường chuyền dài chuẩn xác.",
-    group: "DM",
-    compatiblePositions: ["DM", "MC"],
-    keyAttrs: [
-      "firstTouch",
-      "passing",
-      "technique",
-      "composure",
-      "decisions",
-      "teamwork",
-      "vision",
-    ],
-    preferredAttrs: [
-      "tackling",
-      "anticipation",
-      "offTheBall",
-      "positioning",
-      "balance",
-    ],
-  }),
-  BWM: defineRole({
-    id: "BWM",
-    nameVi: "Máy quét",
-    nameEn: "Ball Winning Midfielder",
-    descriptionVi:
-      "Áp sát quyết liệt, cắt bóng không ngừng nghỉ để giành lại quyền kiểm soát ngay lập tức.",
-    group: "DM",
-    compatiblePositions: ["DM", "MC"],
-    keyAttrs: [
-      "tackling",
-      "aggression",
-      "anticipation",
-      "teamwork",
-      "workRate",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "marking",
-      "bravery",
-      "concentration",
-      "positioning",
-      "agility",
-      "pace",
-      "strength",
-    ],
-  }),
-  A: defineRole({
-    id: "A",
-    nameVi: "Mỏ neo",
-    nameEn: "Anchor",
-    descriptionVi:
-      "Đứng chốt chặt trước trung vệ, hiếm khi dâng cao để bảo vệ tuyệt đối khoảng trống trung lộ.",
-    group: "DM",
-    compatiblePositions: ["DM"],
-    keyAttrs: [
-      "marking",
-      "tackling",
-      "anticipation",
-      "concentration",
-      "decisions",
-      "positioning",
-    ],
-    preferredAttrs: ["composure", "teamwork", "strength", "passing"],
-  }),
-
-  // Central & Attacking Midfielders
-  BBM: defineRole({
-    id: "BBM",
-    nameVi: "Box-to-Box",
-    nameEn: "Box-to-Box Midfielder",
-    descriptionVi:
-      "Con thoi toàn diện từ vòng cấm nhà đến vòng cấm đối thủ, tham gia cả phòng ngự lẫn xâm nhập ghi bàn.",
-    group: "CM",
-    compatiblePositions: ["MC", "DM"],
-    keyAttrs: [
-      "passing",
-      "tackling",
-      "offTheBall",
-      "teamwork",
-      "workRate",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "dribbling",
-      "finishing",
-      "firstTouch",
-      "longShots",
-      "technique",
-      "aggression",
-      "anticipation",
-      "composure",
-      "decisions",
-      "positioning",
-      "acceleration",
-      "balance",
-      "pace",
-      "strength",
-    ],
-  }),
-  MEZ: defineRole({
-    id: "MEZ",
-    nameVi: "Mezzala",
-    nameEn: "Mezzala",
-    descriptionVi:
-      "Tiền vệ trung tâm dạt sang hành lang trong (half-space), phối hợp đột phá và tạo đột biến tấn công.",
-    group: "CM",
-    compatiblePositions: ["MC", "AMC"],
-    keyAttrs: [
-      "passing",
-      "technique",
-      "decisions",
-      "offTheBall",
-      "workRate",
-      "acceleration",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "dribbling",
-      "firstTouch",
-      "longShots",
-      "tackling",
-      "anticipation",
-      "composure",
-      "flair",
-      "vision",
-      "balance",
-    ],
-  }),
-  CM: defineRole({
-    id: "CM",
-    nameVi: "Tiền vệ trung tâm",
-    nameEn: "Central Midfielder",
-    descriptionVi:
-      "Cầu nối linh hoạt giữa các tuyến, giữ cự ly đội hình và hỗ trợ đều cả công lẫn thủ.",
-    group: "CM",
-    compatiblePositions: ["MC", "DM", "AMC"],
-    keyAttrs: [
-      "firstTouch",
-      "passing",
-      "tackling",
-      "decisions",
-      "teamwork",
-    ],
-    preferredAttrs: [
-      "technique",
-      "anticipation",
-      "composure",
-      "concentration",
-      "offTheBall",
-      "vision",
-      "workRate",
-      "stamina",
-    ],
-  }),
-  AP: defineRole({
-    id: "AP",
-    nameVi: "Kiến thiết nâng cao",
-    nameEn: "Advanced Playmaker",
-    descriptionVi:
-      "Số 10 sáng tạo tìm khoảng trống giữa các tuyến để chọc khe xé toang hàng phòng ngự.",
-    group: "AM",
-    compatiblePositions: ["AMC", "MC", "AML", "AMR"],
-    keyAttrs: [
-      "firstTouch",
-      "passing",
-      "technique",
-      "composure",
-      "decisions",
-      "flair",
-      "offTheBall",
-      "teamwork",
-      "vision",
-    ],
-    preferredAttrs: ["dribbling", "anticipation", "agility", "balance"],
-  }),
-  SS: defineRole({
-    id: "SS",
-    nameVi: "Tiền đạo ẩn",
-    nameEn: "Shadow Striker",
-    descriptionVi:
-      "Xâm nhập vòng cấm từ tuyến hai như mũi nhọn bí mật, dứt điểm lạnh lùng và pressing tuyến đầu.",
-    group: "AM",
-    compatiblePositions: ["AMC", "ST"],
-    keyAttrs: [
-      "dribbling",
-      "finishing",
-      "firstTouch",
-      "anticipation",
-      "composure",
-      "offTheBall",
-      "acceleration",
-    ],
-    preferredAttrs: [
-      "passing",
-      "technique",
-      "concentration",
-      "decisions",
-      "workRate",
-      "agility",
-      "balance",
-      "pace",
-      "stamina",
-    ],
-  }),
-
-  // Wingers
-  W: defineRole({
-    id: "W",
-    nameVi: "Chạy cánh cổ điển",
-    nameEn: "Winger",
-    descriptionVi:
-      "Bám biên kéo giãn đội hình, vượt qua hậu vệ bằng tốc độ và tung ra quả tạt chính xác.",
-    group: "W",
-    compatiblePositions: ["AML", "AMR", "ML", "MR"],
-    keyAttrs: [
-      "crossing",
-      "dribbling",
-      "technique",
-      "acceleration",
-      "agility",
-      "pace",
-    ],
-    preferredAttrs: [
-      "firstTouch",
-      "passing",
-      "flair",
-      "offTheBall",
-      "balance",
-      "stamina",
-    ],
-  }),
-  IW: defineRole({
-    id: "IW",
-    nameVi: "Tiền vệ cánh nghịch chân",
-    nameEn: "Inverted Winger",
-    descriptionVi:
-      "Cắt từ biên vào trung lộ bằng chân thuận để phối hợp, chọc khe hoặc sút xa hiểm hóc.",
-    group: "W",
-    compatiblePositions: ["AML", "AMR", "ML", "MR"],
-    keyAttrs: [
-      "dribbling",
-      "passing",
-      "technique",
-      "acceleration",
-      "agility",
-    ],
-    preferredAttrs: [
-      "crossing",
-      "firstTouch",
-      "longShots",
-      "composure",
-      "decisions",
-      "flair",
-      "offTheBall",
-      "vision",
-      "balance",
-      "pace",
-    ],
-  }),
-  IF: defineRole({
-    id: "IF",
-    nameVi: "Tiền đạo cánh bó trong",
-    nameEn: "Inside Forward",
-    descriptionVi:
-      "Di chuyển chéo vào vòng cấm như tiền đạo thứ hai để nhận bóng và trực tiếp ghi bàn.",
-    group: "W",
-    compatiblePositions: ["AML", "AMR", "ST"],
-    keyAttrs: [
-      "dribbling",
-      "finishing",
-      "firstTouch",
-      "technique",
-      "anticipation",
-      "offTheBall",
-      "acceleration",
-      "agility",
-      "pace",
-    ],
-    preferredAttrs: [
-      "longShots",
-      "passing",
-      "composure",
-      "flair",
-      "balance",
-    ],
-  }),
-
-  // Strikers
-  AF: defineRole({
-    id: "AF",
-    nameVi: "Tiền đạo mũi nhọn",
-    nameEn: "Advanced Forward",
-    descriptionVi:
-      "Chơi cao nhất trên hàng công, bứt tốc phá bẫy việt vị và kết liễu gọn gàng mọi cơ hội.",
-    group: "ST",
-    compatiblePositions: ["ST"],
-    keyAttrs: [
-      "dribbling",
-      "finishing",
-      "firstTouch",
-      "technique",
-      "composure",
-      "offTheBall",
-      "acceleration",
-    ],
-    preferredAttrs: [
-      "passing",
-      "anticipation",
-      "decisions",
-      "workRate",
-      "agility",
-      "balance",
-      "pace",
-      "stamina",
-    ],
-  }),
-  PF: defineRole({
-    id: "PF",
-    nameVi: "Tiền đạo pressing",
-    nameEn: "Pressing Forward",
-    descriptionVi:
-      "Gây áp lực không ngừng lên trung vệ đối phương, đoạt bóng tầm cao và chuyển trạng thái cực nhanh.",
-    group: "ST",
-    compatiblePositions: ["ST"],
-    keyAttrs: [
-      "aggression",
-      "anticipation",
-      "bravery",
-      "teamwork",
-      "workRate",
-      "acceleration",
-      "pace",
-      "stamina",
-    ],
-    preferredAttrs: [
-      "finishing",
-      "firstTouch",
-      "composure",
-      "concentration",
-      "decisions",
-      "offTheBall",
-      "agility",
-      "balance",
-      "strength",
-    ],
-  }),
-  DLF: defineRole({
-    id: "DLF",
-    nameVi: "Tiền đạo lùi sâu",
-    nameEn: "Deep-Lying Forward",
-    descriptionVi:
-      "Lùi về kết nối tuyến giữa, làm tường giữ bóng và mở ra hành lang cho vệ tinh băng lên.",
-    group: "ST",
-    compatiblePositions: ["ST", "AMC"],
-    keyAttrs: [
-      "firstTouch",
-      "passing",
-      "technique",
-      "composure",
-      "decisions",
-      "offTheBall",
-      "teamwork",
-      "strength",
-    ],
-    preferredAttrs: [
-      "dribbling",
-      "finishing",
-      "anticipation",
-      "flair",
-      "vision",
-      "balance",
-    ],
-  }),
-  CF: defineRole({
-    id: "CF",
-    nameVi: "Tiền đạo toàn diện",
-    nameEn: "Complete Forward",
-    descriptionVi:
-      "Hội tụ mọi phẩm chất: làm tường, không chiến, rê dắt, kiến tạo và dứt điểm đẳng cấp.",
-    group: "ST",
-    compatiblePositions: ["ST"],
-    keyAttrs: [
-      "dribbling",
-      "finishing",
-      "firstTouch",
-      "heading",
-      "technique",
-      "anticipation",
-      "composure",
-      "offTheBall",
-      "acceleration",
-      "agility",
-      "strength",
-    ],
-    preferredAttrs: [
-      "longShots",
-      "passing",
-      "decisions",
-      "teamwork",
-      "vision",
-      "balance",
-      "jumpingReach",
-      "pace",
-      "stamina",
-    ],
-  }),
-  TF: defineRole({
-    id: "TF",
-    nameVi: "Tiền đạo mục tiêu",
-    nameEn: "Target Forward",
-    descriptionVi:
-      "Điểm đến cho bóng bổng và bóng dài, dùng thể hình áp đảo làm tường cho tuyến hai dứt điểm.",
-    group: "ST",
-    compatiblePositions: ["ST"],
-    keyAttrs: [
-      "heading",
-      "bravery",
-      "teamwork",
-      "balance",
-      "jumpingReach",
-      "strength",
-    ],
-    preferredAttrs: [
-      "finishing",
-      "firstTouch",
-      "aggression",
-      "anticipation",
-      "composure",
-      "decisions",
-      "offTheBall",
-    ],
-  }),
-};
+// All 40 Authentic FM27 In-Possession Tactical Roles (derived from fm27Roles.ts)
+export const TACTICAL_ROLES: Record<RoleId, TacticalRoleDef> = Object.fromEntries(
+  FM27_IP_ROLES.map((spec) => [
+    spec.code,
+    {
+      id: spec.code,
+      code: spec.code,
+      nameVi: spec.nameVi,
+      nameEn: spec.nameEn,
+      descriptionVi: spec.descriptionVi,
+      group: spec.group,
+      compatiblePositions: [...spec.compatiblePositions],
+      keyAttrs: [...spec.keyAttrs],
+      preferredAttrs: [...spec.preferredAttrs],
+      weights: buildNormalizedWeights(spec.keyAttrs, spec.preferredAttrs),
+    } satisfies TacticalRoleDef,
+  ])
+) as Record<RoleId, TacticalRoleDef>;
 
 export const TACTICAL_ROLE_LIST: TacticalRoleDef[] = Object.values(TACTICAL_ROLES);
 
 // ============================================================================
-// 6 Popular FM Formations with Exact 2D SVG Pitch Coordinates
+// 6 Popular FM27 Formations with Exact 2D SVG Pitch Coordinates & Authentic FM27 IP Roles
 // ============================================================================
+
+const GK_ROLES: RoleId[] = getFm27IpCodesForPosition("GK");
+const CB_ROLES: RoleId[] = getFm27IpCodesForPosition("CB");
+const FB_ROLES: RoleId[] = getFm27IpCodesForPosition("FB");
+const WB_ROLES: RoleId[] = getFm27IpCodesForPosition("WB");
+const DM_ROLES: RoleId[] = getFm27IpCodesForPosition("DM");
+const CM_ROLES: RoleId[] = getFm27IpCodesForPosition("CM");
+const WM_ROLES: RoleId[] = getFm27IpCodesForPosition("WM");
+const CAM_ROLES: RoleId[] = getFm27IpCodesForPosition("CAM");
+const W_ROLES: RoleId[] = getFm27IpCodesForPosition("W");
+const ST_ROLES: RoleId[] = getFm27IpCodesForPosition("ST");
 
 export type FormationId =
   | "4-2-3-1-gegenpress"
@@ -1055,19 +269,19 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     shortName: "4-2-3-1",
     styleTagVi: "Pressing tầm cao",
     descriptionVi:
-      "Sơ đồ meta phổ biến nhất FM với cặp tiền vệ trụ kiểm soát, số 10 sáng tạo và 2 mũi cánh bó trong.",
+      "Sơ đồ meta phổ biến nhất FM27 với cặp tiền vệ phòng ngự kiểm soát, số 10 sáng tạo và 2 mũi cánh bó trong.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "SK", allowedRoles: ["SK", "GK"] },
-      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
-      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
-      { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 37, y: 57, defaultRole: "DLP", allowedRoles: ["DLP", "DM", "BWM", "A", "BBM", "CM"] },
-      { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 63, y: 57, defaultRole: "BWM", allowedRoles: ["BWM", "DM", "DLP", "A", "BBM", "CM"] },
-      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 16, y: 28, defaultRole: "IF", allowedRoles: ["IF", "IW", "W", "AP"] },
-      { id: "AMC", code: "AMC", canonicalPos: "AMC", labelVi: "Tiền vệ công", x: 50, y: 30, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "DLF"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 84, y: 28, defaultRole: "IW", allowedRoles: ["IW", "IF", "W", "AP"] },
-      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "AF", allowedRoles: ["AF", "PF", "CF", "DLF", "TF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "BPGK", allowedRoles: GK_ROLES },
+      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: FB_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPCB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CB", allowedRoles: CB_ROLES },
+      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: FB_ROLES },
+      { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 37, y: 57, defaultRole: "DLP", allowedRoles: DM_ROLES },
+      { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 63, y: 57, defaultRole: "DM", allowedRoles: DM_ROLES },
+      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 16, y: 28, defaultRole: "IF", allowedRoles: W_ROLES },
+      { id: "AMC", code: "AMC", canonicalPos: "AMC", labelVi: "Tiền vệ công", x: 50, y: 30, defaultRole: "AP", allowedRoles: CAM_ROLES },
+      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 84, y: 28, defaultRole: "IW", allowedRoles: W_ROLES },
+      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "CF", allowedRoles: ST_ROLES },
     ],
   },
   "4-3-3-dm-wide": {
@@ -1076,19 +290,19 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     shortName: "4-3-3 DM",
     styleTagVi: "Kiểm soát & Chuyển trạng thái",
     descriptionVi:
-      "Tam giác tiền vệ 1 mỏ neo + 2 số 8 cân bằng tuyệt đối giữa kiểm soát bóng và bọc lót phản công.",
+      "Tam giác tiền vệ 1 trụ + 2 số 8 cân bằng tuyệt đối giữa kiểm soát bóng và bọc lót phản công.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "SK", allowedRoles: ["SK", "GK"] },
-      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
-      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "FB", allowedRoles: ["FB", "WB", "IWB"] },
-      { id: "DM", code: "DM", canonicalPos: "DM", labelVi: "Tiền vệ mỏ neo", x: 50, y: 60, defaultRole: "A", allowedRoles: ["A", "DM", "DLP", "BWM"] },
-      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 32, y: 45, defaultRole: "MEZ", allowedRoles: ["MEZ", "BBM", "CM", "AP", "DLP", "BWM"] },
-      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 68, y: 45, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "MEZ", "AP", "DLP", "BWM"] },
-      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 17, y: 26, defaultRole: "IF", allowedRoles: ["IF", "IW", "W", "AP"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 83, y: 26, defaultRole: "IW", allowedRoles: ["IW", "IF", "W", "AP"] },
-      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "AF", allowedRoles: ["AF", "CF", "PF", "DLF", "TF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "BPGK", allowedRoles: GK_ROLES },
+      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: FB_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPCB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CB", allowedRoles: CB_ROLES },
+      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "FB", allowedRoles: FB_ROLES },
+      { id: "DM", code: "DM", canonicalPos: "DM", labelVi: "Tiền vệ phòng ngự", x: 50, y: 60, defaultRole: "DM", allowedRoles: DM_ROLES },
+      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 32, y: 45, defaultRole: "CHM", allowedRoles: CM_ROLES },
+      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 68, y: 45, defaultRole: "CM", allowedRoles: CM_ROLES },
+      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 17, y: 26, defaultRole: "IF", allowedRoles: W_ROLES },
+      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 83, y: 26, defaultRole: "IW", allowedRoles: W_ROLES },
+      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "CF", allowedRoles: ST_ROLES },
     ],
   },
   "3-4-2-1-amorim": {
@@ -1097,19 +311,19 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     shortName: "3-4-2-1",
     styleTagVi: "3 Trung vệ hiện đại",
     descriptionVi:
-      "Hệ thống 3 trung vệ linh hoạt, 2 Wing-Back bám biên dâng cao và 2 số 10 hoạt động ở hành lang trong.",
+      "Hệ thống 3 trung vệ linh hoạt, 2 Hậu vệ cánh bám biên dâng cao và 2 số 10 hoạt động ở hành lang trong.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "SK", allowedRoles: ["SK", "GK"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ lệch trái", x: 24, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
-      { id: "DC", code: "DC", canonicalPos: "DC", labelVi: "Trung vệ thòng", x: 50, y: 78, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ lệch phải", x: 76, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
-      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Wing-Back trái", x: 12, y: 53, defaultRole: "WB", allowedRoles: ["WB", "FB", "W", "IWB"] },
-      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 37, y: 55, defaultRole: "DLP", allowedRoles: ["DLP", "DM", "BBM", "CM", "BWM"] },
-      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 63, y: 55, defaultRole: "BBM", allowedRoles: ["BBM", "BWM", "CM", "DLP", "DM", "MEZ"] },
-      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Wing-Back phải", x: 88, y: 53, defaultRole: "WB", allowedRoles: ["WB", "FB", "W", "IWB"] },
-      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Số 10 lệch trái", x: 32, y: 31, defaultRole: "IF", allowedRoles: ["IF", "AP", "SS", "IW"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Số 10 lệch phải", x: 68, y: 31, defaultRole: "AP", allowedRoles: ["AP", "SS", "IF", "IW"] },
-      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "PF", allowedRoles: ["PF", "AF", "CF", "DLF", "TF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "BPGK", allowedRoles: GK_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ lệch trái", x: 24, y: 76, defaultRole: "WCB", allowedRoles: CB_ROLES },
+      { id: "DC", code: "DC", canonicalPos: "DC", labelVi: "Trung vệ giữa", x: 50, y: 78, defaultRole: "BPCB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ lệch phải", x: 76, y: 76, defaultRole: "WCB", allowedRoles: CB_ROLES },
+      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Hậu vệ cánh trái", x: 12, y: 53, defaultRole: "WB", allowedRoles: WB_ROLES },
+      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 37, y: 55, defaultRole: "MP", allowedRoles: CM_ROLES },
+      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 63, y: 55, defaultRole: "CM", allowedRoles: CM_ROLES },
+      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Hậu vệ cánh phải", x: 88, y: 53, defaultRole: "WB", allowedRoles: WB_ROLES },
+      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Số 10 lệch trái", x: 32, y: 31, defaultRole: "IF", allowedRoles: W_ROLES },
+      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Số 10 lệch phải", x: 68, y: 31, defaultRole: "PW", allowedRoles: W_ROLES },
+      { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "CHF", allowedRoles: ST_ROLES },
     ],
   },
   "4-4-2-classic": {
@@ -1120,17 +334,17 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     descriptionVi:
       "Khối phòng ngự 2 tầng kỷ luật, tấn công biên tốc độ kết hợp cặp tiền đạo ăn ý hỗ trợ nhau.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "GK", allowedRoles: ["GK", "SK"] },
-      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "FB", allowedRoles: ["FB", "WB", "IWB"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
-      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "FB", allowedRoles: ["FB", "WB", "IWB"] },
-      { id: "ML", code: "ML", canonicalPos: "ML", labelVi: "Tiền vệ trái", x: 14, y: 45, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
-      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm trái", x: 37, y: 46, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "BWM", "DLP", "MEZ"] },
-      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm phải", x: 63, y: 46, defaultRole: "CM", allowedRoles: ["CM", "DLP", "BBM", "BWM", "AP"] },
-      { id: "MR", code: "MR", canonicalPos: "MR", labelVi: "Tiền vệ phải", x: 86, y: 45, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
-      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "DLF", allowedRoles: ["DLF", "PF", "TF", "CF", "AF"] },
-      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "AF", allowedRoles: ["AF", "CF", "PF", "DLF", "TF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "GK", allowedRoles: GK_ROLES },
+      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "FB", allowedRoles: FB_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "CB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CB", allowedRoles: CB_ROLES },
+      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "FB", allowedRoles: FB_ROLES },
+      { id: "ML", code: "ML", canonicalPos: "ML", labelVi: "Tiền vệ trái", x: 14, y: 45, defaultRole: "W", allowedRoles: WM_ROLES },
+      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm trái", x: 37, y: 46, defaultRole: "MP", allowedRoles: CM_ROLES },
+      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm phải", x: 63, y: 46, defaultRole: "CM", allowedRoles: CM_ROLES },
+      { id: "MR", code: "MR", canonicalPos: "MR", labelVi: "Tiền vệ phải", x: 86, y: 45, defaultRole: "W", allowedRoles: WM_ROLES },
+      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "DLF", allowedRoles: ST_ROLES },
+      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "CF", allowedRoles: ST_ROLES },
     ],
   },
   "3-5-2-wingbacks": {
@@ -1139,19 +353,19 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     shortName: "3-5-2",
     styleTagVi: "Áp đảo trung lộ",
     descriptionVi:
-      "Bộ 3 tiền vệ trung tâm kiểm soát tuyến giữa, 2 Wing-Back cơ động và song sát hủy diệt trong vòng cấm.",
+      "Bộ 3 tiền vệ trung tâm kiểm soát tuyến giữa, 2 Hậu vệ cánh cơ động và song sát hủy diệt trong vòng cấm.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "SK", allowedRoles: ["SK", "GK"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ lệch trái", x: 24, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
-      { id: "DC", code: "DC", canonicalPos: "DC", labelVi: "Trung vệ giữa", x: 50, y: 78, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ lệch phải", x: 76, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
-      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Wing-Back trái", x: 13, y: 54, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
-      { id: "DM", code: "DM", canonicalPos: "DM", labelVi: "Tiền vệ trụ", x: 50, y: 60, defaultRole: "DLP", allowedRoles: ["DLP", "A", "DM", "BWM"] },
-      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 33, y: 42, defaultRole: "MEZ", allowedRoles: ["MEZ", "BBM", "CM", "AP", "BWM"] },
-      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 67, y: 42, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "MEZ", "AP", "BWM"] },
-      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Wing-Back phải", x: 87, y: 54, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
-      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "AF", allowedRoles: ["AF", "PF", "DLF", "CF", "TF"] },
-      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "CF", allowedRoles: ["CF", "TF", "DLF", "AF", "PF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "BPGK", allowedRoles: GK_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ lệch trái", x: 24, y: 76, defaultRole: "WCB", allowedRoles: CB_ROLES },
+      { id: "DC", code: "DC", canonicalPos: "DC", labelVi: "Trung vệ giữa", x: 50, y: 78, defaultRole: "BPCB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ lệch phải", x: 76, y: 76, defaultRole: "WCB", allowedRoles: CB_ROLES },
+      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Hậu vệ cánh trái", x: 13, y: 54, defaultRole: "WB", allowedRoles: WB_ROLES },
+      { id: "DM", code: "DM", canonicalPos: "DM", labelVi: "Tiền vệ phòng ngự", x: 50, y: 60, defaultRole: "DLP", allowedRoles: DM_ROLES },
+      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 33, y: 42, defaultRole: "CHM", allowedRoles: CM_ROLES },
+      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 67, y: 42, defaultRole: "CM", allowedRoles: CM_ROLES },
+      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Hậu vệ cánh phải", x: 87, y: 54, defaultRole: "WB", allowedRoles: WB_ROLES },
+      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "CHF", allowedRoles: ST_ROLES },
+      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "CF", allowedRoles: ST_ROLES },
     ],
   },
   "4-2-2-2-narrow": {
@@ -1162,17 +376,17 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
     descriptionVi:
       "Đội hình khối hộp 4 tiền vệ trung lộ cực mạnh về pressing cướp bóng và phối hợp đánh thẳng trung tâm.",
     slots: [
-      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "SK", allowedRoles: ["SK", "GK"] },
-      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
-      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
-      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
-      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
-      { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 36, y: 58, defaultRole: "BWM", allowedRoles: ["BWM", "DM", "DLP", "A", "BBM"] },
-      { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 64, y: 58, defaultRole: "DLP", allowedRoles: ["DLP", "DM", "BWM", "A", "BBM"] },
-      { id: "AML", code: "AML", canonicalPos: "AMC", labelVi: "Tiền vệ công trái", x: 31, y: 30, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "IW", "IF"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMC", labelVi: "Tiền vệ công phải", x: 69, y: 30, defaultRole: "SS", allowedRoles: ["SS", "AP", "MEZ", "IF", "IW"] },
-      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 16, defaultRole: "PF", allowedRoles: ["PF", "DLF", "AF", "CF", "TF"] },
-      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 16, defaultRole: "AF", allowedRoles: ["AF", "CF", "PF", "DLF", "TF"] },
+      { id: "GK", code: "GK", canonicalPos: "GK", labelVi: "Thủ môn", x: 50, y: 89, defaultRole: "BPGK", allowedRoles: GK_ROLES },
+      { id: "DL", code: "DL", canonicalPos: "DL", labelVi: "Hậu vệ trái", x: 14, y: 74, defaultRole: "WB", allowedRoles: FB_ROLES },
+      { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "BPCB", allowedRoles: CB_ROLES },
+      { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CB", allowedRoles: CB_ROLES },
+      { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: FB_ROLES },
+      { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 36, y: 58, defaultRole: "BBM", allowedRoles: DM_ROLES },
+      { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 64, y: 58, defaultRole: "DLP", allowedRoles: DM_ROLES },
+      { id: "AML", code: "AML", canonicalPos: "AMC", labelVi: "Tiền vệ công trái", x: 31, y: 30, defaultRole: "AP", allowedRoles: CAM_ROLES },
+      { id: "AMR", code: "AMR", canonicalPos: "AMC", labelVi: "Tiền vệ công phải", x: 69, y: 30, defaultRole: "SS", allowedRoles: CAM_ROLES },
+      { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 16, defaultRole: "DLF", allowedRoles: ST_ROLES },
+      { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 16, defaultRole: "CF", allowedRoles: ST_ROLES },
     ],
   },
 };
@@ -1549,7 +763,11 @@ function evaluateFootednessFit(
     if (slotCode === "DCR") {
       if (rightStrong) return { bonus: 2, noteVi: "Chân phải · Hợp DCR", isWrongFoot: false };
       if (leftStrong) {
-        const isBallPlaying = roleId === "BPD" || roleId === "WCB";
+        const isBallPlaying =
+          roleId === "BPCB" ||
+          roleId === "WCB" ||
+          roleId === "ACB" ||
+          roleId === "OCB";
         const penalty = rightWeak ? (isBallPlaying ? -7.5 : -6) : -3.5;
         return {
           bonus: penalty,
@@ -1602,9 +820,9 @@ function evaluateFootednessFit(
     }
 
     if (slotCode === "AML") {
-      if (roleId === "IF" || roleId === "IW") {
+      if (roleId === "IF" || roleId === "IW" || roleId === "PW") {
         if (rightStrong) return { bonus: 2.5, noteVi: "Chân phải · Hợp cắt trong cánh trái", isWrongFoot: false };
-        if (leftStrong && rightWeak) return { bonus: -2.5, noteVi: "IF/IW trái ưu tiên chân phải", isWrongFoot: false };
+        if (leftStrong && rightWeak) return { bonus: -2.5, noteVi: "IF/IW/PW trái ưu tiên chân phải", isWrongFoot: false };
         return { bonus: 0, isWrongFoot: false };
       }
       if (roleId === "W") {
@@ -1616,9 +834,9 @@ function evaluateFootednessFit(
     }
 
     if (slotCode === "AMR") {
-      if (roleId === "IF" || roleId === "IW") {
+      if (roleId === "IF" || roleId === "IW" || roleId === "PW") {
         if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Hợp cắt trong cánh phải", isWrongFoot: false };
-        if (rightStrong && leftWeak) return { bonus: -2.5, noteVi: "IF/IW phải ưu tiên chân trái", isWrongFoot: false };
+        if (rightStrong && leftWeak) return { bonus: -2.5, noteVi: "IF/IW/PW phải ưu tiên chân trái", isWrongFoot: false };
         return { bonus: 0, isWrongFoot: false };
       }
       if (roleId === "W") {
@@ -2687,8 +1905,8 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       x: 50,
       y: 89,
       lineBand: 0,
-      defaultRole: "SK",
-      allowedRoles: ["SK", "GK"],
+      defaultRole: "GK",
+      allowedRoles: GK_ROLES,
     };
   }
   if (base & 0x0008) {
@@ -2700,7 +1918,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 74,
       lineBand: 1,
       defaultRole: "FB",
-      allowedRoles: ["WB", "FB", "IWB"],
+      allowedRoles: FB_ROLES,
     };
   }
   if (base & 0x0004) {
@@ -2712,7 +1930,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 74,
       lineBand: 1,
       defaultRole: "FB",
-      allowedRoles: ["WB", "FB", "IWB"],
+      allowedRoles: FB_ROLES,
     };
   }
   if (base & 0x0012) {
@@ -2724,8 +1942,8 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       x: isLeft ? 37 : isRight ? 63 : 50,
       y: 76,
       lineBand: 1,
-      defaultRole: "CD",
-      allowedRoles: ["BPD", "CD", "WCB"],
+      defaultRole: "CB",
+      allowedRoles: CB_ROLES,
     };
   }
   if (base & 0x0040) {
@@ -2737,7 +1955,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 57,
       lineBand: 2,
       defaultRole: "WB",
-      allowedRoles: ["WB", "FB", "IWB"],
+      allowedRoles: WB_ROLES,
     };
   }
   if (base & 0x0020) {
@@ -2749,7 +1967,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 57,
       lineBand: 2,
       defaultRole: "WB",
-      allowedRoles: ["WB", "FB", "IWB"],
+      allowedRoles: WB_ROLES,
     };
   }
   if (base & 0x0080) {
@@ -2760,12 +1978,12 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
         ? "Tiền vệ trụ trái"
         : isRight
         ? "Tiền vệ trụ phải"
-        : "Tiền vệ trụ",
+        : "Tiền vệ phòng ngự",
       x: isLeft ? 37 : isRight ? 63 : 50,
       y: 57,
       lineBand: 2,
       defaultRole: "DM",
-      allowedRoles: ["DM", "DLP", "BWM", "A", "BBM", "CM"],
+      allowedRoles: DM_ROLES,
     };
   }
   if (base & 0x0200) {
@@ -2776,8 +1994,8 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       x: 14,
       y: 45,
       lineBand: 3,
-      defaultRole: "W",
-      allowedRoles: ["W", "IW", "IF", "AP"],
+      defaultRole: "WM",
+      allowedRoles: WM_ROLES,
     };
   }
   if (base & 0x0100) {
@@ -2788,8 +2006,8 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       x: 86,
       y: 45,
       lineBand: 3,
-      defaultRole: "W",
-      allowedRoles: ["W", "IW", "IF", "AP"],
+      defaultRole: "WM",
+      allowedRoles: WM_ROLES,
     };
   }
   if (base & 0x0400) {
@@ -2805,7 +2023,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 45,
       lineBand: 3,
       defaultRole: "CM",
-      allowedRoles: ["BBM", "CM", "MEZ", "AP", "DLP", "BWM"],
+      allowedRoles: CM_ROLES,
     };
   }
   if (base & 0x1000) {
@@ -2817,7 +2035,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 28,
       lineBand: 4,
       defaultRole: "IF",
-      allowedRoles: ["IF", "IW", "W", "AP"],
+      allowedRoles: W_ROLES,
     };
   }
   if (base & 0x0800) {
@@ -2829,7 +2047,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 28,
       lineBand: 4,
       defaultRole: "IW",
-      allowedRoles: ["IW", "IF", "W", "AP"],
+      allowedRoles: W_ROLES,
     };
   }
   if (base & 0x2000) {
@@ -2845,7 +2063,7 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       y: 30,
       lineBand: 4,
       defaultRole: "AP",
-      allowedRoles: ["AP", "SS", "MEZ", "DLF"],
+      allowedRoles: CAM_ROLES,
     };
   }
   if (base & 0x4000) {
@@ -2856,11 +2074,25 @@ export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
       x: isLeft ? 38 : isRight ? 62 : 50,
       y: 14,
       lineBand: 5,
-      defaultRole: "AF",
-      allowedRoles: ["AF", "PF", "CF", "DLF", "TF"],
+      defaultRole: "CF",
+      allowedRoles: ST_ROLES,
     };
   }
   return null;
+}
+
+function isGenericRolePlaceholder(label: string): boolean {
+  const n = normalizeSearch(label);
+  return (
+    !n ||
+    n === "va nhiem vu hien tai" ||
+    n === "nhiem vu hien tai" ||
+    n === "hien tai" ||
+    n.startsWith("va nhiem vu") ||
+    n.includes("nhiem vu hien tai") ||
+    n.includes("current role") ||
+    n.includes("role and duty")
+  );
 }
 
 export function extractRoleLabelFromGridTexts(texts: readonly string[]): string | undefined {
@@ -2869,21 +2101,21 @@ export function extractRoleLabelFromGridTexts(texts: readonly string[]): string 
     if (!text) continue;
     // Vietnamese FM27 phrasing: "phù hợp với vai trò <ROLE> và/vừa..."
     const viRole = text.match(/với vai trò\s+([^.,]+?)(?:\s+(?:và|vừa|nhưng|khi|để)\b|[.,]|$)/i);
-    if (viRole?.[1]) return viRole[1].trim();
-    // "khi chơi ở vị trí <ROLE>."
-    const viPos = text.match(/chơi ở (?:vị trí|vai trò)\s+([^.,]+?)(?:\s+(?:và|vừa|nhưng)\b|[.,]|$)/i);
-    if (viPos?.[1]) return viPos[1].trim();
-    // "nhiệm vụ (của vai trò )?<ROLE> để"
-    const viDuty = text.match(/nhiệm vụ\s+(?:của vai trò\s+)?([^.,]+?)\s+để/i);
-    if (viDuty?.[1]) return viDuty[1].trim();
+    if (viRole?.[1] && !isGenericRolePlaceholder(viRole[1])) return viRole[1].trim();
+    // "khi chơi/được bố trí ở vị trí/vai trò <ROLE>."
+    const viPos = text.match(/(?:chơi|bố trí)\s+ở\s+(?:vị trí|vai trò)\s+([^.,]+?)(?:\s+(?:và|vừa|nhưng)\b|[.,]|$)/i);
+    if (viPos?.[1] && !isGenericRolePlaceholder(viPos[1])) return viPos[1].trim();
+    // "sử dụng (nhiệm vụ (của vai trò )?)?<ROLE> để"
+    const viDuty = text.match(/(?:nhiệm vụ\s+(?:của vai trò\s+)?|sử dụng\s+)([^.,]+?)\s+để/i);
+    if (viDuty?.[1] && !isGenericRolePlaceholder(viDuty[1])) return viDuty[1].trim();
     // English FM27 phrasing: "suited to the <ROLE> role" / "as a <ROLE>"
     const enRole = text.match(/(?:suited to the|playing in the|in the)\s+([^.,]+?)\s+role/i);
-    if (enRole?.[1]) return enRole[1].trim();
+    if (enRole?.[1] && !isGenericRolePlaceholder(enRole[1])) return enRole[1].trim();
   }
   return undefined;
 }
 
-function mapLiveRoleTextToRoleId(
+export function mapLiveRoleTextToRoleId(
   roleText: string | undefined,
   allowed: readonly RoleId[],
   fallback: RoleId
@@ -2893,78 +2125,278 @@ function mapLiveRoleTextToRoleId(
   const pick = (...ids: RoleId[]): RoleId =>
     ids.find((id) => allowed.includes(id)) ?? fallback;
 
-  if (norm.includes("sweeper") || norm.includes("ball-playing goalkeeper") || norm.includes("ball playing goalkeeper")) {
-    return pick("SK", "GK");
+  // Goalkeeper (3 FM27 IP roles)
+  if (
+    norm.includes("ball-playing goalkeeper") ||
+    norm.includes("ball playing goalkeeper") ||
+    norm.includes("thu mon phat dong")
+  ) {
+    return pick("BPGK", "GK");
+  }
+  if (
+    norm.includes("no-nonsense goalkeeper") ||
+    norm.includes("no nonsense goalkeeper") ||
+    norm.includes("thu mon an toan") ||
+    norm.includes("thu mon choi an toan")
+  ) {
+    return pick("NNGK", "GK");
   }
   if (norm.includes("goalkeeper") || norm.includes("thu mon")) {
-    return pick("GK", "SK");
+    return pick("GK", "BPGK");
   }
-  if (norm.includes("ball-playing") || norm.includes("ball playing")) {
-    return pick("BPD", "CD");
+
+  // Full-Back & Wing-Back (checked before generic CB "trung ve" because IFB contains "bo trung ve")
+  if (
+    norm.includes("playmaking wing-back") ||
+    norm.includes("playmaking wing back") ||
+    norm.includes("hau ve canh kien thiet")
+  ) {
+    return pick("PWB", "WB", "FB");
   }
-  if (norm.includes("wide centre") || norm.includes("wide center") || norm.includes("overlapping centre")) {
-    return pick("WCB", "BPD", "CD");
+  if (
+    norm.includes("advanced wing-back") ||
+    norm.includes("advanced wing back") ||
+    norm.includes("hau ve canh tan cong")
+  ) {
+    return pick("AWB", "WB");
   }
-  if (norm.includes("centre-back") || norm.includes("center-back") || norm.includes("central defender") || norm.includes("trung ve")) {
-    return pick("CD", "BPD");
+  if (
+    norm.includes("inside wing-back") ||
+    norm.includes("inside wing back") ||
+    norm.includes("hau ve canh bo vao trong")
+  ) {
+    return pick("IWB", "WB", "FB");
   }
-  if (norm.includes("inside full") || norm.includes("inverted wing") || norm.includes("inverted full")) {
-    return pick("IWB", "FB", "WB");
+  if (
+    norm.includes("inside full-back") ||
+    norm.includes("inside full back") ||
+    norm.includes("hau ve bien bo trung ve")
+  ) {
+    return pick("IFB", "FB", "IWB");
   }
-  if (norm.includes("wing-back") || norm.includes("wing back")) {
-    return pick("WB", "IWB", "FB");
+  if (
+    norm.includes("wing-back") ||
+    norm.includes("wing back") ||
+    norm.includes("hau ve canh")
+  ) {
+    return pick("WB", "AWB", "FB");
   }
-  if (norm.includes("full-back") || norm.includes("full back") || norm.includes("hau ve bien")) {
+  if (
+    norm.includes("full-back") ||
+    norm.includes("full back") ||
+    norm.includes("hau ve bien")
+  ) {
     return pick("FB", "WB");
   }
-  if (norm.includes("box-to-box") || norm.includes("box to box")) {
-    return pick("BBM", "CM", "DM");
+
+  // Half-Back checked before generic CB "trung ve" because VI name is "Tiền vệ lùi kẹp trung vệ"
+  if (
+    norm.includes("half-back") ||
+    norm.includes("half back") ||
+    norm.includes("lui kep trung ve")
+  ) {
+    return pick("HB", "DM");
   }
-  if (norm.includes("mezzala")) {
-    return pick("MEZ", "CM", "AP");
+
+  // Centre-Back (6 FM27 IP roles — most specific first)
+  if (
+    norm.includes("overlapping centre") ||
+    norm.includes("overlapping center") ||
+    norm.includes("trung ve chong bien")
+  ) {
+    return pick("OCB", "WCB", "CB");
   }
-  if (norm.includes("ball winning") || norm.includes("ball-winning")) {
-    return pick("BWM", "DM", "CM");
+  if (
+    norm.includes("wide centre") ||
+    norm.includes("wide center") ||
+    norm.includes("trung ve lech bien") ||
+    norm.includes("trung ve lech canh")
+  ) {
+    return pick("WCB", "BPCB", "CB");
   }
-  if (norm.includes("anchor") || norm.includes("half-back") || norm.includes("half back")) {
-    return pick("A", "DM");
+  if (
+    norm.includes("advanced centre") ||
+    norm.includes("advanced center") ||
+    norm.includes("trung ve dang cao")
+  ) {
+    return pick("ACB", "BPCB", "CB");
   }
-  if (norm.includes("deep-lying playmaker") || norm.includes("deep lying playmaker") || norm.includes("regista")) {
-    return pick("DLP", "DM", "CM");
+  if (
+    norm.includes("ball-playing centre") ||
+    norm.includes("ball playing centre") ||
+    norm.includes("ball-playing center") ||
+    norm.includes("ball playing center") ||
+    norm.includes("ball-playing") ||
+    norm.includes("ball playing") ||
+    norm.includes("trung ve phat dong")
+  ) {
+    return pick("BPCB", "CB");
   }
-  if (norm.includes("advanced playmaker") || norm.includes("free-roaming playmaker") || norm.includes("playmaker")) {
-    return pick("AP", "DLP", "CM");
+  if (
+    norm.includes("no-nonsense centre") ||
+    norm.includes("no nonsense centre") ||
+    norm.includes("no-nonsense center") ||
+    norm.includes("no nonsense center") ||
+    norm.includes("trung ve thuc dung")
+  ) {
+    return pick("NNCB", "CB");
   }
-  if (norm.includes("shadow striker") || norm.includes("second striker")) {
-    return pick("SS", "AP");
+  if (
+    norm.includes("centre-back") ||
+    norm.includes("center-back") ||
+    norm.includes("centre back") ||
+    norm.includes("center back") ||
+    norm.includes("trung ve")
+  ) {
+    return pick("CB", "BPCB");
   }
-  if (norm.includes("inside forward") || norm.includes("wide forward") || norm.includes("inside winger")) {
-    return pick("IF", "IW", "W");
+
+  // Wide Midfield & Wingers (specific compound roles checked before generic CM/MP/W)
+  if (
+    norm.includes("playmaking winger") ||
+    norm.includes("tien ve canh kien thiet")
+  ) {
+    return pick("PW", "IW", "W");
   }
-  if (norm.includes("inverted winger")) {
+  if (
+    norm.includes("inside forward") ||
+    norm.includes("tien dao canh bo vao trong")
+  ) {
+    return pick("IF", "WF", "IW");
+  }
+  if (
+    norm.includes("wide forward") ||
+    norm.includes("tien dao dat bien")
+  ) {
+    return pick("WF", "IF", "W");
+  }
+  if (
+    norm.includes("inside winger") ||
+    norm.includes("tien ve canh bo vao trong")
+  ) {
     return pick("IW", "IF", "W");
   }
-  if (norm.includes("winger") || norm.includes("tien ve canh")) {
-    return pick("W", "IW", "IF");
+
+  // Defensive & Central Midfield (most specific first)
+  if (
+    norm.includes("box-to-box playmaker") ||
+    norm.includes("box to box playmaker") ||
+    norm.includes("con thoi kien thiet")
+  ) {
+    return pick("BBP", "BBM", "DLP");
   }
-  if (norm.includes("pressing forward")) {
-    return pick("PF", "AF", "CF");
+  if (
+    norm.includes("box-to-box") ||
+    norm.includes("box to box") ||
+    norm.includes("tien ve con thoi")
+  ) {
+    return pick("BBM", "BBP", "DM");
   }
-  if (norm.includes("deep-lying forward") || norm.includes("deep lying forward") || norm.includes("false nine")) {
-    return pick("DLF", "CF", "AF");
+  if (
+    norm.includes("deep-lying playmaker") ||
+    norm.includes("deep lying playmaker") ||
+    norm.includes("kien thiet lui sau")
+  ) {
+    return pick("DLP", "DM", "MP");
   }
-  if (norm.includes("target forward") || norm.includes("target man")) {
-    return pick("TF", "CF", "AF");
+  if (
+    norm.includes("defensive midfielder") ||
+    norm.includes("tien ve phong ngu") ||
+    /\btien ve tru\b/.test(norm)
+  ) {
+    return pick("DM", "HB", "DLP");
   }
-  if (norm.includes("centre forward") || norm.includes("center forward") || norm.includes("complete forward")) {
-    return pick("CF", "AF");
+  if (
+    norm.includes("wide central midfielder") ||
+    norm.includes("tien ve trung tam dat bien")
+  ) {
+    return pick("WCM", "CM");
   }
-  if (norm.includes("advanced forward") || norm.includes("poacher") || norm.includes("channel forward")) {
-    return pick("AF", "CF", "PF");
+  if (
+    norm.includes("midfield playmaker") ||
+    norm.includes("tien ve kien thiet")
+  ) {
+    return pick("MP", "AP", "CM");
   }
-  if (norm.includes("defensive midfielder") || norm.includes("tien ve phong ngu") || norm.includes("holding")) {
-    return pick("DM", "A", "DLP");
+  if (
+    norm.includes("channel midfielder") ||
+    norm.includes("tien ve xe nach")
+  ) {
+    return pick("CHM", "CM", "AM");
   }
+  if (
+    norm.includes("central midfielder") ||
+    norm.includes("tien ve trung tam")
+  ) {
+    return pick("CM", "MP");
+  }
+
+  // Attacking Midfield (4 unique + CHM above)
+  if (norm.includes("free role") || norm.includes("vai tro tu do")) {
+    return pick("FR", "AP", "AM");
+  }
+  if (norm.includes("second striker") || norm.includes("ho cong")) {
+    return pick("SS", "AM", "AP");
+  }
+  if (
+    norm.includes("advanced playmaker") ||
+    norm.includes("kien thiet nang cao") ||
+    norm.includes("kien thiet dang cao")
+  ) {
+    return pick("AP", "MP", "AM");
+  }
+  if (
+    norm.includes("attacking midfielder") ||
+    norm.includes("tien ve tan cong")
+  ) {
+    return pick("AM", "AP", "CM");
+  }
+
+  // Generic Wide Midfielder & Winger
+  if (norm.includes("wide midfielder")) {
+    return pick("WM", "W", "IW");
+  }
+  if (norm.includes("winger") || norm.includes("chay canh")) {
+    return pick("W", "WM", "IW");
+  }
+  if (norm.includes("tien ve canh")) {
+    return pick("WM", "W", "IW");
+  }
+
+  // Strikers (6 FM27 IP roles)
+  if (norm.includes("false nine") || norm.includes("so 9 ao")) {
+    return pick("F9", "DLF", "CF");
+  }
+  if (
+    norm.includes("deep-lying forward") ||
+    norm.includes("deep lying forward") ||
+    norm.includes("tien dao lui sau")
+  ) {
+    return pick("DLF", "F9", "CF");
+  }
+  if (
+    norm.includes("channel forward") ||
+    norm.includes("tien dao xe nach")
+  ) {
+    return pick("CHF", "CF", "P");
+  }
+  if (
+    norm.includes("target forward") ||
+    norm.includes("tien dao muc tieu")
+  ) {
+    return pick("TF", "CF", "DLF");
+  }
+  if (norm.includes("poacher") || norm.includes("sat thu vong cam")) {
+    return pick("P", "CF", "CHF");
+  }
+  if (
+    norm.includes("centre forward") ||
+    norm.includes("center forward") ||
+    norm.includes("trung phong")
+  ) {
+    return pick("CF", "CHF", "P");
+  }
+
   return fallback;
 }
 

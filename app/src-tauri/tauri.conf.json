@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FM27 Studio",
-  "version": "7.3.7",
+  "version": "7.3.8",
   "identifier": "com.nqt.fm27studio",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -25,7 +25,28 @@
         "shadow": true,
         "theme": "Dark",
         "backgroundColor": "#13161d",
-        "center": true
+        "center": true,
+        "visible": false
+      },
+      {
+        "label": "splash",
+        "title": "FM27 Studio — Đang khởi động",
+        "url": "splash.html",
+        "width": 640,
+        "height": 400,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "theme": "Dark",
+        "backgroundColor": "#13161d",
+        "center": true,
+        "visible": true
       }
     ],
     "security": {

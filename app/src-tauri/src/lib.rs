@@ -7,9 +7,13 @@ mod win32;
 
 pub use storage::{PresetEntry, PresetItem};
 
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Mutex;
 use std::thread;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
+
+static SPLASH_CLOSED: AtomicBool = AtomicBool::new(false);
 
 const HUD_MIN_WIDTH: f64 = 340.0;
 const HUD_MIN_HEIGHT: f64 = 260.0;
@@ -781,8 +785,77 @@ async fn sync_bridge_dll(
 #[tauri::command]
 async fn install_bepinex_and_bridge(
     app: AppHandle,
+    hide_console: Option<bool>,
 ) -> Result<bridge_sync::InstallBepInExResult, String> {
-    bridge_sync::install_bepinex_and_bridge_async(app).await
+    bridge_sync::install_bepinex_and_bridge_async(app, hide_console).await
+}
+
+#[tauri::command]
+async fn set_bepinex_console_hidden(hide: bool) -> Result<bool, String> {
+    run_blocking("Set BepInEx console hidden", move || {
+        bridge_sync::set_bepinex_console_hidden_sync(hide)
+    })
+    .await
+}
+
+fn reveal_main_and_close_splash(app: &AppHandle) {
+    if SPLASH_CLOSED.swap(true, AtomicOrdering::SeqCst) {
+        return;
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.show();
+        let _ = main_win.unminimize();
+        let _ = main_win.set_focus();
+    }
+    if let Some(splash_win) = app.get_webview_window("splash") {
+        let _ = splash_win.close();
+    }
+}
+
+#[tauri::command]
+fn update_splash_state(
+    app: AppHandle,
+    message: Option<String>,
+    percent: Option<u8>,
+    checks: Option<Vec<String>>,
+    check_labels: Option<Vec<String>>,
+    dark: Option<bool>,
+) {
+    let Some(splash_win) = app.get_webview_window("splash") else {
+        return;
+    };
+    if let Some(is_dark) = dark {
+        let (r, g, b) = if is_dark {
+            win32::DARK_BG_RGB
+        } else {
+            win32::LIGHT_BG_RGB
+        };
+        let _ = splash_win.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+        let _ = splash_win.set_theme(Some(if is_dark {
+            tauri::Theme::Dark
+        } else {
+            tauri::Theme::Light
+        }));
+        win32::apply_windows_borderless_dwm(&splash_win, Some(is_dark));
+    }
+    let payload = serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "message": message,
+        "percent": percent,
+        "checks": checks,
+        "checkLabels": check_labels,
+        "dark": dark,
+    });
+    let js = format!(
+        "window.__fm27SplashUpdate && window.__fm27SplashUpdate({});",
+        payload
+    );
+    let _ = splash_win.eval(&js);
+}
+
+#[tauri::command]
+fn finish_splash(app: AppHandle) {
+    reveal_main_and_close_splash(&app);
 }
 
 pub fn run_headless_asset_server() {
@@ -858,6 +931,36 @@ pub fn run() {
             game_launcher::set_launch_config(initial_launch_config);
             game_assets::warm_index_background();
             game_assets::start_local_image_server();
+            let saved_dark = storage::load_json_store(app.handle(), "settings.json", "{}")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| v.get("dark").and_then(|d| d.as_bool()))
+                .unwrap_or(true);
+            let (bg_r, bg_g, bg_b) = if saved_dark {
+                win32::DARK_BG_RGB
+            } else {
+                win32::LIGHT_BG_RGB
+            };
+            let initial_bg = tauri::window::Color(bg_r, bg_g, bg_b, 255);
+            let initial_theme = if saved_dark {
+                tauri::Theme::Dark
+            } else {
+                tauri::Theme::Light
+            };
+
+            if let Some(splash_win) = app.get_webview_window("splash") {
+                let _ = splash_win.set_theme(Some(initial_theme));
+                let _ = splash_win.set_background_color(Some(initial_bg));
+                win32::apply_windows_borderless_dwm(&splash_win, Some(saved_dark));
+                let init_payload = serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "dark": saved_dark,
+                });
+                let _ = splash_win.eval(&format!(
+                    "window.__fm27SplashUpdate && window.__fm27SplashUpdate({});",
+                    init_payload
+                ));
+            }
             #[cfg(target_os = "macos")]
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_decorations(true);
@@ -865,8 +968,17 @@ pub fn run() {
                 let _ = win.set_title("");
             }
             if let Some(win) = app.get_webview_window("main") {
-                win32::apply_windows_borderless_dwm(&win, Some(true));
+                let _ = win.set_theme(Some(initial_theme));
+                let _ = win.set_background_color(Some(initial_bg));
+                win32::apply_windows_borderless_dwm(&win, Some(saved_dark));
             }
+
+            // Failsafe watchdog: guarantee main window becomes visible even if frontend fails early
+            let watchdog_handle = app.handle().clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(10));
+                reveal_main_and_close_splash(&watchdog_handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -884,6 +996,9 @@ pub fn run() {
             get_bridge_sync_status,
             sync_bridge_dll,
             install_bepinex_and_bridge,
+            set_bepinex_console_hidden,
+            update_splash_state,
+            finish_splash,
             get_platform,
             set_window_theme,
             set_hud_window_mode,

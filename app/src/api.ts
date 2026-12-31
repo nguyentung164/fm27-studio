@@ -806,6 +806,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   heightUnit: "cm",
   weightUnit: "kg",
   autoSnapshotEnabled: true,
+  onboardingCompleted: false,
 };
 
 function isTauriEnv(): boolean {
@@ -4872,6 +4873,14 @@ function sanitizeSettings(raw: unknown): AppSettings {
       typeof obj.autoSnapshotEnabled === "boolean"
         ? obj.autoSnapshotEnabled
         : DEFAULT_SETTINGS.autoSnapshotEnabled,
+    freezeAutoMigratedV2:
+      typeof obj.freezeAutoMigratedV2 === "boolean"
+        ? obj.freezeAutoMigratedV2
+        : undefined,
+    onboardingCompleted:
+      typeof obj.onboardingCompleted === "boolean"
+        ? obj.onboardingCompleted
+        : DEFAULT_SETTINGS.onboardingCompleted,
   };
 }
 
@@ -5297,12 +5306,55 @@ export const desktopApi = {
     });
   },
 
-  async installBepInExAndBridge(): Promise<InstallBepInExResult> {
+  async installBepInExAndBridge(options?: {
+    hideConsole?: boolean;
+  }): Promise<InstallBepInExResult> {
     if (!isTauriEnv()) {
       throw new Error("Chỉ hỗ trợ cài đặt BepInEx 6 tự động trên bản Desktop.");
     }
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<InstallBepInExResult>("install_bepinex_and_bridge");
+    return await invoke<InstallBepInExResult>("install_bepinex_and_bridge", {
+      hideConsole: options?.hideConsole ?? false,
+    });
+  },
+
+  async setBepInExConsoleHidden(hide: boolean): Promise<boolean> {
+    if (!isTauriEnv()) return hide;
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<boolean>("set_bepinex_console_hidden", { hide });
+  },
+
+  async updateSplashState(payload: {
+    message?: string;
+    percent?: number;
+    checks?: Array<"" | "active" | "done" | "warn" | "error">;
+    checkLabels?: string[];
+    dark?: boolean;
+  }): Promise<void> {
+    if (!isTauriEnv()) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<void>("update_splash_state", {
+        message: payload.message ?? null,
+        percent:
+          typeof payload.percent === "number" ? Math.round(payload.percent) : null,
+        checks: payload.checks ?? null,
+        checkLabels: payload.checkLabels ?? null,
+        dark: typeof payload.dark === "boolean" ? payload.dark : null,
+      });
+    } catch {
+      // Ignore if splash is already closed or unavailable
+    }
+  },
+
+  async finishSplash(): Promise<void> {
+    if (!isTauriEnv()) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<void>("finish_splash");
+    } catch {
+      // Ignore if splash already closed
+    }
   },
 
   async onBepInExInstallProgress(

@@ -19,6 +19,7 @@ import {
   Radio,
   Ruler,
   Save,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import type { ThemeAccent } from "../types";
@@ -40,6 +41,7 @@ export interface TitlebarMenuProps {
   onTogglePin: () => void;
   diagnosticsWarning: boolean;
   onOpenDiagnostics: () => void;
+  onOpenOnboarding?: () => void;
   appUpdate?: {
     version: string;
     busyLabel?: string;
@@ -78,6 +80,7 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
   onTogglePin,
   diagnosticsWarning,
   onOpenDiagnostics,
+  onOpenOnboarding,
   appUpdate,
   onOpenAssets,
   onOpenShortcuts,
@@ -234,6 +237,13 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
                   run(onOpenDiagnostics),
                   diagnosticsWarning ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : undefined
                 )}
+                {onOpenOnboarding &&
+                  item(
+                    "onboarding",
+                    <Sparkles className="w-3.5 h-3.5 text-accent" />,
+                    "Hướng dẫn thiết lập lần đầu",
+                    run(onOpenOnboarding)
+                  )}
               </div>
               {item("assets", <ImageIcon className="w-3.5 h-3.5" />, "Kho ảnh FM27 & Facepack", run(onOpenAssets))}
               {item("shortcuts", <Keyboard className="w-3.5 h-3.5" />, "Phím tắt", run(onOpenShortcuts), hint(isMac ? "⌘/" : "Ctrl+/"))}

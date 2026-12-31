@@ -92,6 +92,7 @@ import {
   pickBestRoleForPosition,
   rankRolesForPosition,
   type EditorPositionCode,
+  type RolePhase,
 } from "../utils/roleAttributes";
 import { ATTR_LABELS_VI, type AttrKey } from "../utils/tacticalFit";
 import { cleanPathLabel, formatMoney, matchesQuery, normalizeSearch } from "../utils/text";
@@ -958,8 +959,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // Player 12-Slice Flat Pizza Drawer toggle (6-axis Radar always remains visible in Hero)
   const [showPizzaPanel, setShowPizzaPanel] = useState(false);
 
-  // Position & Role Attribute Highlighting (FM / FMRTE Key & Preferable color coding)
+  // Position & Role Attribute Highlighting (FM27 In-Possession & Out-of-Possession Key/Preferable)
   const [highlightPos, setHighlightPos] = useState<EditorPositionCode | null>(null);
+  const [highlightPhase, setHighlightPhase] = useState<RolePhase>("ip");
   const [highlightRoleId, setHighlightRoleId] = useState<string | null>(null);
   const [highlightMuted, setHighlightMuted] = useState(false);
   const [hideNonRoleAttrs, setHideNonRoleAttrs] = useState(false);
@@ -1129,6 +1131,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setShowPersonIntelDrawer(false);
     setShowPercentileCard(false);
     setHighlightPos(null);
+    setHighlightPhase("ip");
     setHighlightRoleId(null);
     setShowRolePicker(false);
     anchoredAutoPosRef.current = null;
@@ -2448,11 +2451,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const effectiveHighlightPos: EditorPositionCode | null =
     isPlayer && !highlightMuted ? highlightPos ?? defaultHighlightPos : null;
   const rankedRolesForPos = effectiveHighlightPos
-    ? rankRolesForPosition(effectiveHighlightPos, entity.fields, getValue)
+    ? rankRolesForPosition(
+        effectiveHighlightPos,
+        entity.fields,
+        getValue,
+        highlightPhase
+      )
     : [];
   const requestedRoleProfile = getRoleProfileById(highlightRoleId);
   const autoRoleKey = effectiveHighlightPos
-    ? `${entity.refKey}::${effectiveHighlightPos}`
+    ? `${entity.refKey}::${effectiveHighlightPos}::${highlightPhase}`
     : null;
   let anchoredAutoRole = autoRoleKey
     ? getRoleProfileById(anchoredAutoRoleRef.current.get(autoRoleKey) ?? null)
@@ -2460,19 +2468,24 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   if (
     effectiveHighlightPos &&
     autoRoleKey &&
-    (!anchoredAutoRole || anchoredAutoRole.position !== effectiveHighlightPos)
+    (!anchoredAutoRole ||
+      anchoredAutoRole.position !== effectiveHighlightPos ||
+      anchoredAutoRole.phase !== highlightPhase)
   ) {
     anchoredAutoRole = pickBestRoleForPosition(
       effectiveHighlightPos,
       entity.fields,
-      baseValueGetter
+      baseValueGetter,
+      highlightPhase
     );
     if (anchoredAutoRole && entity.fields.length > 0) {
       anchoredAutoRoleRef.current.set(autoRoleKey, anchoredAutoRole.id);
     }
   }
   const activeRoleProfile = effectiveHighlightPos
-    ? requestedRoleProfile && requestedRoleProfile.position === effectiveHighlightPos
+    ? requestedRoleProfile &&
+      requestedRoleProfile.position === effectiveHighlightPos &&
+      requestedRoleProfile.phase === highlightPhase
       ? requestedRoleProfile
       : anchoredAutoRole
     : null;
@@ -3604,7 +3617,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setSubTab={setSubTab}
         setHighlightMuted={setHighlightMuted}
         setHighlightPos={setHighlightPos}
+        setHighlightPhase={setHighlightPhase}
         setHighlightRoleId={setHighlightRoleId}
+        preferredHighlightPos={playerNaturalPositions[0]?.code ?? null}
         isSearching={isSearching}
         setFilter={setFilter}
         commitBatchChanges={commitBatchChanges}
@@ -4220,6 +4235,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           setHighlightMuted={setHighlightMuted}
           effectiveHighlightPos={effectiveHighlightPos}
           setHighlightPos={setHighlightPos}
+          highlightPhase={highlightPhase}
+          setHighlightPhase={setHighlightPhase}
           setHighlightRoleId={setHighlightRoleId}
           hideNonRoleAttrs={hideNonRoleAttrs}
           setHideNonRoleAttrs={setHideNonRoleAttrs}

@@ -598,6 +598,7 @@ export interface AppSettings {
   weightUnit?: WeightUnit;
   autoSnapshotEnabled?: boolean;
   freezeAutoMigratedV2?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 export interface SetFieldResponse {

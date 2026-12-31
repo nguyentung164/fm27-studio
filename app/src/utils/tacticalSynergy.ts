@@ -407,9 +407,15 @@ function evaluateCbPairing(
 
   const allSlow = metrics.every((m) => m.pace <= 11);
   const allWeakAerial = metrics.every((m) => m.jumpingReach <= 11);
-  const hasBpdOrWcb = cbs.some((c) => c.roleId === "BPD" || c.roleId === "WCB");
-  const hasCd = cbs.some((c) => c.roleId === "CD");
-  const hasRoleVariety = hasBpdOrWcb && (hasCd || cbs.length >= 3);
+  const hasBallPlayingCb = cbs.some(
+    (c) =>
+      c.roleId === "BPCB" ||
+      c.roleId === "ACB" ||
+      c.roleId === "WCB" ||
+      c.roleId === "OCB"
+  );
+  const hasPureCb = cbs.some((c) => c.roleId === "CB" || c.roleId === "NNCB");
+  const hasRoleVariety = hasBallPlayingCb && (hasPureCb || cbs.length >= 3);
   const hasBallProgressor = maxPassing >= 13 && maxComposure >= 13;
 
   // Base defensive solidity (max 52)
@@ -512,29 +518,31 @@ function evaluateCbPairing(
       severity: "medium",
       axisId: "cb_pairing",
       title: "Hàng trung vệ hạn chế khả năng thoát pressing",
-      detail: `Chuyền bóng cao nhất ở nhóm trung vệ mới đạt ${Math.round(maxPassing)}/20. Nên bố trí ít nhất 1 Ball-Playing Defender (Chuyền ≥ 13) hoặc cho DM lùi sâu nhận bóng.`,
+      detail: `Chuyền bóng cao nhất ở nhóm trung vệ mới đạt ${Math.round(maxPassing)}/20. Nên bố trí ít nhất 1 Ball-Playing Centre-Back (Chuyền ≥ 13) hoặc cho DM lùi sâu nhận bóng.`,
       affectedPlayers: dedupePlayerRefs(cbs.map((c) => c.player)),
     });
   } else {
     compPoints += hasRoleVariety ? 3 : 1;
   }
 
-  // Flag mis-assigned BPD with poor passing/composure
+  // Flag mis-assigned BPCB/ACB with poor passing/composure
   const riskyBpds = metrics.filter(
-    (m) => m.cb.roleId === "BPD" && (m.passing < 11 || m.composure < 11)
+    (m) =>
+      (m.cb.roleId === "BPCB" || m.cb.roleId === "ACB") &&
+      (m.passing < 11 || m.composure < 11)
   );
   if (riskyBpds.length > 0) {
     rawScore -= 6;
     const names = riskyBpds.map((m) => shortName(m.cb.player.name)).join(", ");
     warnings.push(
-      `${names} đá BPD nhưng Chuyền/Bình tĩnh dưới 11 — dễ mất bóng nguy hiểm trước vòng cấm.`
+      `${names} đá BPCB/ACB nhưng Chuyền/Bình tĩnh dưới 11 — dễ mất bóng nguy hiểm trước vòng cấm.`
     );
     recs.push({
       id: "cb_risky_bpd",
       severity: "medium",
       axisId: "cb_pairing",
-      title: "Trung vệ phát động (BPD) thiếu độ an toàn khi cầm bóng",
-      detail: `${names} đang nhận vai trò BPD dù chỉ số Chuyền bóng hoặc Bình tĩnh thấp (< 11). Nên chuyển sang vai trò Trung vệ cổ điển (CD) để giảm rủi ro.`,
+      title: "Trung vệ phát động (BPCB) thiếu độ an toàn khi cầm bóng",
+      detail: `${names} đang nhận vai trò phát động dù chỉ số Chuyền bóng hoặc Bình tĩnh thấp (< 11). Nên chuyển sang vai trò Trung vệ (CB) hoặc Thực dụng (NNCB) để giảm rủi ro.`,
       affectedPlayers: dedupePlayerRefs(riskyBpds.map((m) => m.cb.player)),
     });
   }
@@ -582,12 +590,14 @@ type FrontLaneMode = "touchline_wide" | "cut_inside";
 
 function classifyBackRole(roleId: RoleId): BackLaneMode {
   if (roleId === "IWB") return "inverted";
-  if (roleId === "WB" || roleId === "W") return "wide_overlap";
+  if (roleId === "WB" || roleId === "AWB" || roleId === "PWB" || roleId === "W") {
+    return "wide_overlap";
+  }
   return "balanced_wide";
 }
 
 function classifyFrontRole(roleId: RoleId): FrontLaneMode {
-  if (roleId === "W") return "touchline_wide";
+  if (roleId === "W" || roleId === "WM") return "touchline_wide";
   return "cut_inside";
 }
 
@@ -950,9 +960,9 @@ function evaluateFlankSpacing(
 // Axis 3: Midfield Balance (Cân bằng Tuyến giữa — Destroyer / Controller / Runner)
 // ============================================================================
 
-const DESTROYER_ROLES = new Set<RoleId>(["BWM", "DM", "A"]);
-const CONTROLLER_ROLES = new Set<RoleId>(["DLP", "AP"]);
-const RUNNER_ROLES = new Set<RoleId>(["BBM", "MEZ", "CM", "SS"]);
+const DESTROYER_ROLES = new Set<RoleId>(["DM", "HB"]);
+const CONTROLLER_ROLES = new Set<RoleId>(["DLP", "MP", "AP", "BBP", "FR"]);
+const RUNNER_ROLES = new Set<RoleId>(["BBM", "BBP", "CM", "CHM", "WCM", "AM", "SS"]);
 
 function evaluateMidfieldBalance(
   starters: AssignedStarter[]
@@ -1102,7 +1112,7 @@ function evaluateMidfieldBalance(
       id: "mid_missing_destroyer",
       severity: "high",
       axisId: "midfield_balance",
-      title: "Tuyến giữa thiếu lá chắn thu hồi bóng (BWM / Anchor / DM)",
+      title: "Tuyến giữa thiếu lá chắn thu hồi bóng (DM / HB)",
       detail: `Không có tiền vệ trung tâm nào đảm nhiệm tốt vai trò đánh chặn (tốt nhất là ${shortName(bestDestroyer.m.player.name)} chỉ đạt Tắc bóng ${Math.round(bestDestroyer.tackling)} & Chọn vị trí ${Math.round(bestDestroyer.positioning)}). Dễ bị đâm thẳng trung lộ khi phản công.`,
       affectedPlayers: dedupePlayerRefs(mids.map((m) => m.player)),
     });
@@ -1140,7 +1150,7 @@ function evaluateMidfieldBalance(
       id: "mid_missing_runner",
       severity: "medium",
       axisId: "midfield_balance",
-      title: "Tuyến giữa thiếu tiền vệ con thoi (BBM / Mezzala)",
+      title: "Tuyến giữa thiếu tiền vệ con thoi (BBM / CHM)",
       detail: `Cả tuyến giữa đều thiên về đá tĩnh, thiếu người kéo bóng và xâm nhập tuyến hai (cơ động nhất ${shortName(bestRunner.m.player.name)} có Thể lực ${Math.round(bestRunner.stamina)}, Cần cù ${Math.round(bestRunner.workRate)}).`,
       affectedPlayers: dedupePlayerRefs(mids.map((m) => m.player)),
     });
@@ -1205,8 +1215,29 @@ const CREATOR_POSITIONS = new Set<CanonicalPos>([
   "AML",
   "AMR",
 ]);
-const CREATOR_BONUS_ROLES = new Set<RoleId>(["AP", "DLP", "IW", "W", "MEZ"]);
-const FINISHER_ROLES = new Set<RoleId>(["AF", "CF", "PF", "DLF", "TF", "IF", "SS"]);
+const CREATOR_BONUS_ROLES = new Set<RoleId>([
+  "AP",
+  "DLP",
+  "MP",
+  "BBP",
+  "IW",
+  "PW",
+  "W",
+  "FR",
+  "CHM",
+  "PWB",
+]);
+const FINISHER_ROLES = new Set<RoleId>([
+  "CF",
+  "P",
+  "CHF",
+  "DLF",
+  "TF",
+  "F9",
+  "IF",
+  "WF",
+  "SS",
+]);
 
 function evaluateCreatorFinisher(
   starters: AssignedStarter[]
@@ -1219,12 +1250,14 @@ function evaluateCreatorFinisher(
     (s) =>
       CREATOR_POSITIONS.has(s.canonicalPos) ||
       s.roleId === "DLF" ||
+      s.roleId === "F9" ||
       s.roleId === "CF"
   );
   const finisherCandidates = starters.filter(
     (s) =>
       s.canonicalPos === "ST" ||
       s.roleId === "IF" ||
+      s.roleId === "WF" ||
       s.roleId === "SS"
   );
 
@@ -1359,7 +1392,7 @@ function evaluateCreatorFinisher(
       severity: "high",
       axisId: "creator_finisher",
       title: "Nhiều chân chuyền nhưng thiếu sát thủ vòng cấm",
-      detail: `Đội hình tạo bóng tốt nhờ ${topCreator.s.player.name}, nhưng mũi nhọn ${topFinisher.s.player.name} chỉ đạt Dứt điểm ${Math.round(topFinisher.finishing)}/20 & Chạy chỗ ${Math.round(topFinisher.offTheBall)}/20 — dễ lãng phí xG. Nên nâng cấp tiền đạo cắm hoặc bổ sung Inside Forward/Shadow Striker ghi bàn.`,
+      detail: `Đội hình tạo bóng tốt nhờ ${topCreator.s.player.name}, nhưng mũi nhọn ${topFinisher.s.player.name} chỉ đạt Dứt điểm ${Math.round(topFinisher.finishing)}/20 & Chạy chỗ ${Math.round(topFinisher.offTheBall)}/20 — dễ lãng phí xG. Nên nâng cấp tiền đạo cắm hoặc bổ sung Inside Forward/Second Striker ghi bàn.`,
       affectedPlayers: dedupePlayerRefs([
         topFinisher.s.player,
         topCreator.s.player,
@@ -1390,7 +1423,7 @@ function evaluateCreatorFinisher(
       severity: "low",
       axisId: "creator_finisher",
       title: "Đầu ra bàn thắng phụ thuộc vào 1 mũi nhọn",
-      detail: `Chỉ có ${topFinisher.s.player.name} là nguồn ghi bàn chính. Cân nhắc bố trí thêm 1 Inside Forward (IF) hoặc Shadow Striker (SS) để đa dạng hóa hỏa lực.`,
+      detail: `Chỉ có ${topFinisher.s.player.name} là nguồn ghi bàn chính. Cân nhắc bố trí thêm 1 Inside Forward (IF) hoặc Second Striker (SS) để đa dạng hóa hỏa lực.`,
       affectedPlayers: dedupePlayerRefs([topFinisher.s.player]),
     });
   }

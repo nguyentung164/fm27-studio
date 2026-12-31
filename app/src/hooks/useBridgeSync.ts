@@ -228,7 +228,7 @@ export function useBridgeSync({
     };
   }, [fmProcessRunning, isWaitingForClose, performSync, supported]);
 
-  const installBepInExAndBridge = useCallback(async () => {
+  const installBepInExAndBridge = useCallback(async (options?: { hideConsole?: boolean }) => {
     if (!supported || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -262,7 +262,9 @@ export function useBridgeSync({
     });
 
     try {
-      const res = await desktopApi.installBepInExAndBridge();
+      const res = await desktopApi.installBepInExAndBridge({
+        hideConsole: options?.hideConsole,
+      });
       if (!mountedRef.current) return;
       setStatus(res.status);
       setNotice({

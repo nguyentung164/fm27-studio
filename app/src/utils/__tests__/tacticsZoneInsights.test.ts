@@ -199,10 +199,21 @@ describe("tacticsZoneInsights", () => {
     expect(extracted).not.toBeNull();
     expect(extracted!.formation.shortName).toBe("4-2-3-1");
     expect(extracted!.starters).toHaveLength(11);
-    const bruno = extracted!.starters.find((s) => s.uid === 9);
-    expect(bruno?.slotId).toBe("AMC");
-    expect(bruno?.inferredRoleId).toBe("AP");
-    expect(bruno?.liveRoleLabel).toBe("Advanced Playmaker");
+    const byUid = new Map(extracted!.starters.map((s) => [s.uid, s]));
+    // Every single live FM27 role maps 1-to-1 to its exact authentic FM27 IP RoleId!
+    expect(byUid.get(1)?.inferredRoleId).toBe("BPGK");
+    expect(byUid.get(2)?.inferredRoleId).toBe("IFB");
+    expect(byUid.get(3)?.inferredRoleId).toBe("CB");
+    expect(byUid.get(4)?.inferredRoleId).toBe("BPCB");
+    expect(byUid.get(5)?.inferredRoleId).toBe("PWB");
+    expect(byUid.get(6)?.inferredRoleId).toBe("DM");
+    expect(byUid.get(7)?.inferredRoleId).toBe("BBM");
+    expect(byUid.get(8)?.inferredRoleId).toBe("WF");
+    expect(byUid.get(9)?.slotId).toBe("AMC");
+    expect(byUid.get(9)?.inferredRoleId).toBe("AP");
+    expect(byUid.get(9)?.liveRoleLabel).toBe("Advanced Playmaker");
+    expect(byUid.get(10)?.inferredRoleId).toBe("W");
+    expect(byUid.get(11)?.inferredRoleId).toBe("CF");
 
     const fit = computeLiveLineupFit(liveCells, "4-2-3-1", [], true);
     expect(fit).not.toBeNull();
@@ -268,7 +279,7 @@ describe("tacticsZoneInsights", () => {
       descriptionVi: "Test",
       slots: [
         { id: "AMC", code: "AMC" as const, canonicalPos: "AMC" as const, labelVi: "AMC", x: 50, y: 34, defaultRole: "AP" as const, allowedRoles: ["AP" as const] },
-        { id: "ST", code: "ST" as const, canonicalPos: "ST" as const, labelVi: "ST", x: 50, y: 14, defaultRole: "AF" as const, allowedRoles: ["AF" as const] },
+        { id: "ST", code: "ST" as const, canonicalPos: "ST" as const, labelVi: "ST", x: 50, y: 14, defaultRole: "CF" as const, allowedRoles: ["CF" as const] },
       ],
     };
 

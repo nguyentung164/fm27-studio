@@ -11,6 +11,15 @@ import type {
   RawFieldItem,
   VaultEntityCategory,
 } from "../types";
+import {
+  FM27_IP_ROLE_BY_ID,
+  FM27_IP_ROLES,
+  FM27_IP_ROLES_BY_POSITION,
+  matchNormalizedAttrName,
+  type AttrKey,
+  type EditorPositionCode,
+  type Fm27IpRoleSpec,
+} from "./fm27Roles";
 import { formatMoney, normalizeBoolString, normalizeSearch } from "./text";
 
 // ---------------------------------------------------------------------------
@@ -2218,268 +2227,42 @@ const GK_LOW_CA_WEIGHT_RX =
 const GK_KEEP_TECH_ATTR_RX =
   /^(chuyen bong|passing|buoc mot|first touch|phat bong|kicking|da phat|free kick taking|free kicks)$/i;
 
-interface RoleProfile {
-  role: string;
-  keyAttrs: RegExp[];
-  secondaryAttrs: RegExp[];
-}
-
-const GK_ROLE_PROFILES: readonly RoleProfile[] = [
-  {
-    role: "Sweeper Keeper",
-    keyAttrs: [
-      /^(phan xa|reflexes)$/i,
-      /^(1 doi 1|mot doi mot|doi mat|one on ones)$/i,
-      /^(phat bong|kicking)$/i,
-      /^(bang ra|xu huong bang ra|bang ra \(xu huong\)|rushing out|rushing out tendency)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(binh tinh|composure)$/i,
-      /^(linh hoat|agility)$/i,
-    ],
-    secondaryAttrs: [
-      /^(chuyen bong|passing)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(tap trung|concentration)$/i,
-      /^(chi huy vong cam|command of area)$/i,
-    ],
-  },
-  {
-    role: "Shot Stopper (GK)",
-    keyAttrs: [
-      /^(phan xa|reflexes)$/i,
-      /^(bat bong|handling)$/i,
-      /^(xu ly bong bong|tam voi tren khong|aerial reach)$/i,
-      /^(1 doi 1|mot doi mot|doi mat|one on ones)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(tap trung|concentration)$/i,
-      /^(linh hoat|agility)$/i,
-    ],
-    secondaryAttrs: [
-      /^(chi huy vong cam|command of area)$/i,
-      /^(giao tiep|communication)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-    ],
-  },
-  {
-    role: "Ball-Playing GK",
-    keyAttrs: [
-      /^(phat bong|kicking)$/i,
-      /^(nem bong|throwing)$/i,
-      /^(chuyen bong|passing)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(tam nhin|vision)$/i,
-      /^(binh tinh|composure)$/i,
-    ],
-    secondaryAttrs: [
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(phan xa|reflexes)$/i,
-      /^(bat bong|handling)$/i,
-      /^(giao tiep|communication)$/i,
-    ],
-  },
-];
-
-const OUTFIELD_ROLE_PROFILES: readonly RoleProfile[] = [
-  {
-    role: "Advanced Forward",
-    keyAttrs: [
-      /^(dut diem|finishing)$/i,
-      /^(re bong|dribbling)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(tang toc|acceleration)$/i,
-      /^(toc do|pace)$/i,
-      /^(binh tinh|composure)$/i,
-    ],
-    secondaryAttrs: [
-      /^(ky thuat|technique)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(linh hoat|agility)$/i,
-    ],
-  },
-  {
-    role: "Complete Forward",
-    keyAttrs: [
-      /^(dut diem|finishing)$/i,
-      /^(danh dau|heading)$/i,
-      /^(re bong|dribbling)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(suc manh|strength)$/i,
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(binh tinh|composure)$/i,
-    ],
-    secondaryAttrs: [
-      /^(bat cao|kha nang bat cao|nhay|jumping reach)$/i,
-      /^(tang toc|acceleration)$/i,
-      /^(toc do|pace)$/i,
-      /^(ky thuat|technique)$/i,
-      /^(phan doan|anticipation)$/i,
-    ],
-  },
-  {
-    role: "Inside Forward",
-    keyAttrs: [
-      /^(re bong|dribbling)$/i,
-      /^(dut diem|finishing)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(ky thuat|technique)$/i,
-      /^(tang toc|acceleration)$/i,
-      /^(toc do|pace)$/i,
-      /^(linh hoat|agility)$/i,
-    ],
-    secondaryAttrs: [
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(ngau hung|dot bien|flair)$/i,
-      /^(binh tinh|composure)$/i,
-      /^(sut xa|long shots)$/i,
-    ],
-  },
-  {
-    role: "Winger",
-    keyAttrs: [
-      /^(tat bong|crossing)$/i,
-      /^(re bong|dribbling)$/i,
-      /^(ky thuat|technique)$/i,
-      /^(tang toc|acceleration)$/i,
-      /^(toc do|pace)$/i,
-      /^(linh hoat|agility)$/i,
-    ],
-    secondaryAttrs: [
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(suc ben|the luc|stamina)$/i,
-      /^(ngau hung|dot bien|flair)$/i,
-      /^(buoc mot|first touch)$/i,
-    ],
-  },
-  {
-    role: "Attacking Playmaker",
-    keyAttrs: [
-      /^(chuyen bong|passing)$/i,
-      /^(ky thuat|technique)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(tam nhin|vision)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(ngau hung|dot bien|flair)$/i,
-    ],
-    secondaryAttrs: [
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(binh tinh|composure)$/i,
-      /^(re bong|dribbling)$/i,
-      /^(phan doan|anticipation)$/i,
-    ],
-  },
-  {
-    role: "Deep-Lying Playmaker",
-    keyAttrs: [
-      /^(chuyen bong|passing)$/i,
-      /^(buoc mot|first touch)$/i,
-      /^(ky thuat|technique)$/i,
-      /^(tam nhin|vision)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(binh tinh|composure)$/i,
-    ],
-    secondaryAttrs: [
-      /^(phan doan|anticipation)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(dong doi|tinh than dong doi|teamwork)$/i,
-      /^(thang bang|balance)$/i,
-    ],
-  },
-  {
-    role: "Box-to-Box Midfielder",
-    keyAttrs: [
-      /^(suc ben|the luc|stamina)$/i,
-      /^(nang no|can cu|cham chi|work rate)$/i,
-      /^(dong doi|tinh than dong doi|teamwork)$/i,
-      /^(chuyen bong|passing)$/i,
-      /^(tac bong|xoac bong|tackling)$/i,
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-    ],
-    secondaryAttrs: [
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(suc manh|strength)$/i,
-      /^(dut diem|finishing)$/i,
-    ],
-  },
-  {
-    role: "Ball-Winning Midfielder",
-    keyAttrs: [
-      /^(tac bong|xoac bong|tackling)$/i,
-      /^(kem nguoi|marking)$/i,
-      /^(quyet liet|aggression)$/i,
-      /^(dung cam|bravery)$/i,
-      /^(suc ben|the luc|stamina)$/i,
-      /^(nang no|can cu|cham chi|work rate)$/i,
-    ],
-    secondaryAttrs: [
-      /^(dong doi|tinh than dong doi|teamwork)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(suc manh|strength)$/i,
-      /^(phan doan|anticipation)$/i,
-    ],
-  },
-  {
-    role: "Wing-Back",
-    keyAttrs: [
-      /^(tat bong|crossing)$/i,
-      /^(re bong|dribbling)$/i,
-      /^(tac bong|xoac bong|tackling)$/i,
-      /^(tang toc|acceleration)$/i,
-      /^(toc do|pace)$/i,
-      /^(suc ben|the luc|stamina)$/i,
-      /^(nang no|can cu|cham chi|work rate)$/i,
-    ],
-    secondaryAttrs: [
-      /^(di chuyen khong bong|chay cho|off the ball)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(dong doi|tinh than dong doi|teamwork)$/i,
-      /^(kem nguoi|marking)$/i,
-    ],
-  },
-  {
-    role: "Ball-Playing Defender",
-    keyAttrs: [
-      /^(kem nguoi|marking)$/i,
-      /^(tac bong|xoac bong|tackling)$/i,
-      /^(danh dau|heading)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(chuyen bong|passing)$/i,
-      /^(binh tinh|composure)$/i,
-      /^(bat cao|kha nang bat cao|nhay|jumping reach)$/i,
-    ],
-    secondaryAttrs: [
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(suc manh|strength)$/i,
-      /^(tap trung|concentration)$/i,
-      /^(buoc mot|first touch)$/i,
-    ],
-  },
-  {
-    role: "Central Defender",
-    keyAttrs: [
-      /^(kem nguoi|marking)$/i,
-      /^(tac bong|xoac bong|tackling)$/i,
-      /^(danh dau|heading)$/i,
-      /^(chon vi tri|positioning)$/i,
-      /^(bat cao|kha nang bat cao|nhay|jumping reach)$/i,
-      /^(suc manh|strength)$/i,
-    ],
-    secondaryAttrs: [
-      /^(dung cam|bravery)$/i,
-      /^(tap trung|concentration)$/i,
-      /^(phan doan|anticipation)$/i,
-      /^(ra quyet dinh|quyet dinh|decisions)$/i,
-    ],
-  },
+const HERO_POS_MATCHERS: ReadonlyArray<[EditorPositionCode, RegExp]> = [
+  ["GK", /^(goalkeeper|thu mon|gk)$/i],
+  [
+    "CB",
+    /^(hau ve trung tam|trung ve|defender \(centre\)|defender centre|central defender|centre-back|center-back|dc|cb)$/i,
+  ],
+  [
+    "FB",
+    /^(hau ve trai|hau ve phai|defender \(left\)|defender \(right\)|defender left|defender right|full back|dl|dr|lb|rb)$/i,
+  ],
+  [
+    "WB",
+    /^(hau ve canh trai|hau ve canh phai|wing back \(left\)|wing back \(right\)|wing back left|wing back right|wbl|wbr|wb)$/i,
+  ],
+  ["DM", /^(dm|cdm|tien ve phong ngu|tien ve tru|defensive midfielder)$/i],
+  [
+    "CM",
+    /^(tien ve trung tam|midfielder \(centre\)|midfielder centre|central midfielder|mc|cm)$/i,
+  ],
+  [
+    "WM",
+    /^(tien ve trai|tien ve phai|midfielder \(left\)|midfielder \(right\)|midfielder left|midfielder right|ml|mr|lm|rm)$/i,
+  ],
+  [
+    "CAM",
+    /^(tien ve tan cong trung tam|tien ve cong|attacking midfielder \(centre\)|attacking midfielder centre|attacking midfielder|amc|cam)$/i,
+  ],
+  [
+    "W",
+    /^(tien ve tan cong trai|tien ve tan cong phai|attacking midfielder \(left\)|attacking midfielder \(right\)|attacking midfielder left|attacking midfielder right|aml|amr|lw|rw)$/i,
+  ],
+  ["ST", /^(tien dao|striker|forward|st|stc)$/i],
 ];
 
 /**
- * Estimate visible attribute CA load & top 3 tactical roles for a player.
+ * Estimate visible attribute CA load & top 3 authentic FM27 In-Possession roles for a player.
  * Helps warn users when edited visible attributes substantially exceed Current Ability
  * (FM will otherwise decay attributes back down over subsequent weeks).
  */
@@ -2514,9 +2297,11 @@ export function estimateAttributeLoad(
     }
   }
 
-  // 2. Collect visible core 1..20 attributes (exclude hidden, positions, feet)
+  // 2. Collect visible core 1..20 attributes + playable position ratings
   const visibleCore: Array<{ normName: string; normPath: string; value: number }> =
     [];
+  const attrValues = new Map<AttrKey, number>();
+  const playablePositions = new Set<EditorPositionCode>();
   let isGk = false;
 
   for (const f of fields) {
@@ -2525,12 +2310,20 @@ export function estimateAttributeLoad(
 
     if (
       f.kind === "number" &&
-      /^(thu mon|goalkeeper)$/i.test(normName) &&
       !STAFF_ATTR_PATH_RX.test(normPath) &&
-      (POSITION_PATH_RX.test(normPath) || f.semanticType === "attr20")
+      POSITION_PATH_RX.test(normPath) &&
+      !/^(chan trai|chan phai|left foot|right foot)$/i.test(normName)
     ) {
       const posVal = parseFloat((getValue(f) ?? "").trim());
-      if (Number.isFinite(posVal) && posVal >= 15) isGk = true;
+      if (Number.isFinite(posVal) && posVal >= 12) {
+        for (const [posCode, rx] of HERO_POS_MATCHERS) {
+          if (rx.test(normName)) {
+            playablePositions.add(posCode);
+            if (posCode === "GK" && posVal >= 15) isGk = true;
+            break;
+          }
+        }
+      }
     }
 
     if (
@@ -2546,11 +2339,16 @@ export function estimateAttributeLoad(
       }
       const raw = parseFloat((getValue(f) ?? "").trim());
       if (Number.isFinite(raw)) {
+        const clamped = clamp20(raw);
         visibleCore.push({
           normName,
           normPath,
-          value: clamp20(raw),
+          value: clamped,
         });
+        const attrKey = matchNormalizedAttrName(normName);
+        if (attrKey && !attrValues.has(attrKey)) {
+          attrValues.set(attrKey, clamped);
+        }
       }
     }
   }
@@ -2613,27 +2411,54 @@ export function estimateAttributeLoad(
     effectivePool.length >= 10 &&
     estimatedCa > currentCa + 12;
 
-  // 4. Score tactical roles & pick Top 3
-  const profiles = isGk ? GK_ROLE_PROFILES : OUTFIELD_ROLE_PROFILES;
-  const roleScores: Array<{ role: string; score: number }> = [];
+  // 4. Score authentic FM27 In-Possession roles & pick Top 3
+  let candidateSpecs: Fm27IpRoleSpec[];
+  if (isGk) {
+    candidateSpecs = FM27_IP_ROLES_BY_POSITION.GK.map(
+      (id) => FM27_IP_ROLE_BY_ID[id]
+    );
+  } else {
+    const outfieldPositions = Array.from(playablePositions).filter(
+      (p) => p !== "GK"
+    );
+    if (outfieldPositions.length > 0) {
+      const seen = new Set<string>();
+      candidateSpecs = [];
+      for (const pos of outfieldPositions) {
+        for (const id of FM27_IP_ROLES_BY_POSITION[pos]) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          candidateSpecs.push(FM27_IP_ROLE_BY_ID[id]);
+        }
+      }
+    } else {
+      candidateSpecs = FM27_IP_ROLES.filter((r) => r.group !== "GK");
+    }
+  }
 
-  for (const profile of profiles) {
+  const roleScores: Array<{ role: string; score: number; keyAvg: number }> = [];
+
+  for (const spec of candidateSpecs) {
     let total = 0;
     let totalWeight = 0;
+    let keySum = 0;
+    let matchedKey = 0;
     let matchedCount = 0;
 
-    for (const rx of profile.keyAttrs) {
-      const hit = visibleCore.find((c) => rx.test(c.normName));
-      if (hit) {
-        total += hit.value * 1.5;
+    for (const attr of spec.keyAttrs) {
+      const val = attrValues.get(attr);
+      if (val !== undefined) {
+        total += val * 1.5;
         totalWeight += 1.5;
+        keySum += val;
+        matchedKey += 1;
         matchedCount += 1;
       }
     }
-    for (const rx of profile.secondaryAttrs) {
-      const hit = visibleCore.find((c) => rx.test(c.normName));
-      if (hit) {
-        total += hit.value * 1.0;
+    for (const attr of spec.preferredAttrs) {
+      const val = attrValues.get(attr);
+      if (val !== undefined) {
+        total += val * 1.0;
         totalWeight += 1.0;
         matchedCount += 1;
       }
@@ -2641,17 +2466,21 @@ export function estimateAttributeLoad(
 
     if (matchedCount >= 3 && totalWeight > 0) {
       const score = Math.round(((total / totalWeight) / 20) * 100);
-      roleScores.push({ role: profile.role, score });
+      const keyAvg = matchedKey > 0 ? keySum / matchedKey : 0;
+      roleScores.push({ role: spec.nameEn, score, keyAvg });
     }
   }
 
-  roleScores.sort((a, b) => b.score - a.score || a.role.localeCompare(b.role));
+  roleScores.sort(
+    (a, b) =>
+      b.score - a.score || b.keyAvg - a.keyAvg || a.role.localeCompare(b.role)
+  );
 
   return {
     avgCore,
     estimatedCa,
     currentCa,
     overCaWarning,
-    topRoles: roleScores.slice(0, 3),
+    topRoles: roleScores.slice(0, 3).map(({ role, score }) => ({ role, score })),
   };
 }

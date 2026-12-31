@@ -1660,7 +1660,7 @@ export const BUILT_IN_PLAYER_TEMPLATES: readonly PlayerTemplate[] = [
   }),
   makeBuiltInTemplate({
     id: "tpl_builtin_sweeper_keeper",
-    name: "Thủ môn quét (Sweeper Keeper)",
+    name: "Thủ môn phát động (Ball-Playing GK)",
     isGoalkeeper: true,
     pa: 184,
     positions: {

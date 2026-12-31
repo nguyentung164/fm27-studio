@@ -69,6 +69,7 @@ import {
   findRoleProfileForHeroLabel,
   type EditorPositionCode,
   type EditorRoleProfile,
+  type RolePhase,
 } from "../../utils/roleAttributes";
 import {
   downloadPngBlob,
@@ -173,7 +174,9 @@ export interface EntityHeroCardProps {
   setSubTab: (tabId: string) => void;
   setHighlightMuted: (v: boolean) => void;
   setHighlightPos: (p: EditorPositionCode | null) => void;
+  setHighlightPhase: (phase: RolePhase) => void;
   setHighlightRoleId: (id: string | null) => void;
+  preferredHighlightPos?: EditorPositionCode | null;
   isSearching: boolean;
   setFilter: (v: string) => void;
   commitBatchChanges: (changes: Array<{ field: FieldItem; value: string }>) => void;
@@ -306,7 +309,9 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
   setSubTab,
   setHighlightMuted,
   setHighlightPos,
+  setHighlightPhase,
   setHighlightRoleId,
+  preferredHighlightPos,
   isSearching,
   setFilter,
   commitBatchChanges,
@@ -1032,7 +1037,10 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                 (attrLoad.topRoles.length > 0 || attrLoad.overCaWarning) && (
                   <div className="flex flex-wrap items-center gap-1">
                     {attrLoad.topRoles.map((r) => {
-                      const matchedRole = findRoleProfileForHeroLabel(r.role);
+                      const matchedRole = findRoleProfileForHeroLabel(
+                        r.role,
+                        preferredHighlightPos
+                      );
                       const isRoleActive = Boolean(
                         matchedRole && activeRoleProfile?.id === matchedRole.id
                       );
@@ -1044,6 +1052,7 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                             if (!matchedRole) return;
                             setHighlightMuted(false);
                             setHighlightPos(matchedRole.position);
+                            setHighlightPhase(matchedRole.phase);
                             setHighlightRoleId(matchedRole.id);
                             if (isSearching) setFilter("");
                             setSubTab("primary");

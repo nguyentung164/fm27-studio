@@ -525,34 +525,34 @@ export function suggestZoneFixes(
 
     if (phase === "oop") {
       if (isWide && (isDeep || isMid)) {
-        preferred = ["FB", "WB", "WCB", "W", "BWM"];
+        preferred = ["FB", "IFB", "WB", "WCB", "W", "WM", "WCM"];
         reasonVi = "Gia cố bọc biên và thu hẹp khoảng trống khi mất bóng.";
       } else if (isDeep || isMid) {
-        preferred = ["A", "DM", "BWM", "CD", "BBM", "FB"];
+        preferred = ["HB", "DM", "CB", "NNCB", "IFB", "BBM", "CM", "FB"];
         reasonVi = "Giữ trục phòng ngự chặt hơn, tránh bị xuyên phá khi chuyển trạng thái.";
       } else {
-        preferred = ["PF", "BWM", "BBM", "W", "IW"];
+        preferred = ["CHF", "CF", "BBM", "W", "IW", "WF"];
         reasonVi = "Tăng cường áp sát tuyến đầu để khóa hướng lên bóng đối thủ.";
       }
     } else {
       // In possession
       if (isWide && isHigh) {
-        preferred = ["W", "WB", "IW", "MEZ"];
+        preferred = ["W", "WF", "AWB", "WB", "IW", "CHM"];
         reasonVi = "Mở rộng biên ở 1/3 cuối sân để kéo giãn hàng thủ đối phương.";
       } else if (isWide) {
-        preferred = ["WB", "W", "WCB", "MEZ"];
+        preferred = ["WB", "AWB", "W", "WM", "OCB", "WCB", "WCM"];
         reasonVi = "Tạo thêm điểm nhận bóng dọc biên khi triển khai bóng.";
       } else if (isHalfSpace && isHigh) {
-        preferred = ["IF", "IW", "MEZ", "SS", "AP"];
+        preferred = ["IF", "IW", "CHM", "SS", "AP", "FR"];
         reasonVi = "Khai thác nách trung lộ và đánh vào khoảng trống giữa trung vệ – hậu vệ biên.";
       } else if (isHalfSpace) {
-        preferred = ["IWB", "MEZ", "DLP", "AP", "BBM"];
+        preferred = ["IWB", "PWB", "CHM", "MP", "DLP", "AP", "BBP", "BBM"];
         reasonVi = "Bổ sung người nhận bóng ở hành lang trong để thoát pressing.";
       } else if (isHigh) {
-        preferred = ["AF", "SS", "CF", "DLF", "AP"];
+        preferred = ["CF", "P", "CHF", "SS", "DLF", "F9", "AP"];
         reasonVi = "Tăng hiện diện trong khu vực dứt điểm trung lộ.";
       } else {
-        preferred = ["DLP", "BPD", "DM", "IWB", "CM", "SK"];
+        preferred = ["DLP", "BPCB", "ACB", "DM", "IWB", "MP", "CM", "BPGK"];
         reasonVi = "Tăng thêm phương án luân chuyển bóng ở trục giữa.";
       }
     }

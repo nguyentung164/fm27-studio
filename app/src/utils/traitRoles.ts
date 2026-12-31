@@ -1,24 +1,13 @@
+import { FM27_IP_ROLES_BY_POSITION, type Fm27IpRoleId } from "./fm27Roles";
 import type { TraitId, TraitRoleGroup } from "./traitSuggestions";
 
 // ============================================================================
 // FM27 in-possession role catalog for role-based trait (PPM) suggestions.
-// Role IDs are checked against the installed RolesData asset.
+// Role IDs & group eligibility are shared with fm27Roles.ts (checked against
+// the installed RolesData asset & FM27 27.1.1 eligibility).
 // ============================================================================
 
-export type TraitRoleId =
-  | "Goalkeeper" | "BallPlayingGoalkeeper" | "NoNonsenseGoalkeeper"
-  | "CentreBack" | "AdvancedCentreBack" | "BallPlayingCentreBack" | "NoNonsenseCentreBack"
-  | "WideCentreBack" | "OverlappingCentreBack"
-  | "FullBack" | "WingBack" | "AdvancedWingBack" | "InsideWingBack"
-  | "InsideFullBack" | "PlaymakingWingBack"
-  | "DefensiveMidfielder" | "DeepLyingPlaymaker" | "HalfBack"
-  | "CentralMidfielder" | "MidfieldPlaymaker" | "BoxToBoxMidfielder" | "BoxToBoxPlaymaker"
-  | "ChannelMidfielder" | "WideCentralMidfielder"
-  | "WideMidfielder" | "Winger" | "InsideWinger" | "PlaymakingWinger"
-  | "AttackingMidfielder" | "AdvancedPlaymaker" | "FreeRole" | "SecondStriker"
-  | "InsideForward" | "WideForward"
-  | "CentreForward" | "TargetForward" | "Poacher" | "ChannelForward"
-  | "FalseNine" | "DeepLyingForward";
+export type TraitRoleId = Fm27IpRoleId;
 
 /** Attribute keys as used by RAM_PLAYER_FIELD_TEMPLATES (gk_* for goalkeeping). */
 export type RoleAttrKey =
@@ -374,18 +363,16 @@ const SEEDS: readonly RoleSeed[] = [
  * positions at https://fm27database.wiki/roles/.
  */
 export const ROLES_BY_GROUP: Readonly<Record<TraitRoleGroup, readonly TraitRoleId[]>> = {
-  GK: ["Goalkeeper", "BallPlayingGoalkeeper", "NoNonsenseGoalkeeper"],
-  CB: ["CentreBack", "BallPlayingCentreBack", "NoNonsenseCentreBack", "AdvancedCentreBack", "WideCentreBack", "OverlappingCentreBack"],
-  FB: ["FullBack", "WingBack", "InsideFullBack", "InsideWingBack", "PlaymakingWingBack"],
-  WB: ["WingBack", "AdvancedWingBack", "InsideWingBack", "PlaymakingWingBack"],
-  DM: ["DefensiveMidfielder", "DeepLyingPlaymaker", "HalfBack", "BoxToBoxMidfielder", "BoxToBoxPlaymaker"],
-  CM: [
-    "CentralMidfielder", "MidfieldPlaymaker", "AttackingMidfielder", "AdvancedPlaymaker", "ChannelMidfielder", "WideCentralMidfielder",
-  ],
-  WM: ["WideMidfielder", "Winger", "InsideWinger", "PlaymakingWinger"],
-  AM: ["AttackingMidfielder", "AdvancedPlaymaker", "FreeRole", "SecondStriker", "ChannelMidfielder"],
-  W: ["InsideForward", "Winger", "InsideWinger", "PlaymakingWinger", "WideForward"],
-  ST: ["CentreForward", "Poacher", "TargetForward", "ChannelForward", "FalseNine", "DeepLyingForward"],
+  GK: FM27_IP_ROLES_BY_POSITION.GK,
+  CB: FM27_IP_ROLES_BY_POSITION.CB,
+  FB: FM27_IP_ROLES_BY_POSITION.FB,
+  WB: FM27_IP_ROLES_BY_POSITION.WB,
+  DM: FM27_IP_ROLES_BY_POSITION.DM,
+  CM: FM27_IP_ROLES_BY_POSITION.CM,
+  WM: FM27_IP_ROLES_BY_POSITION.WM,
+  AM: FM27_IP_ROLES_BY_POSITION.CAM,
+  W: FM27_IP_ROLES_BY_POSITION.W,
+  ST: FM27_IP_ROLES_BY_POSITION.ST,
 };
 
 function buildCatalog(): Readonly<Record<TraitRoleId, TraitRoleDef>> {

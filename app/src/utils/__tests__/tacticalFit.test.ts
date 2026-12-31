@@ -137,7 +137,7 @@ describe("tacticalFit — position parser & role rating engine", () => {
     expect(vnCb.has("DC")).toBe(true);
   });
 
-  it("scores specialists highly across key FM roles (GK, BPD, WB, DLP, BBM, IF, AF) using real 47-attr profiles", () => {
+  it("scores specialists highly across key FM27 roles (GK, BPCB, WB, DLP, BBM, IF, CF) using real 47-attr profiles", () => {
     const cases: Array<{
       roleId: RoleId;
       position: string;
@@ -145,13 +145,13 @@ describe("tacticalFit — position parser & role rating engine", () => {
       mismatchRole: RoleId;
       isGoalkeeper?: boolean;
     }> = [
-      { roleId: "GK", position: "GK", slotPos: "GK", mismatchRole: "AF", isGoalkeeper: true },
-      { roleId: "BPD", position: "DC", slotPos: "DC", mismatchRole: "IF" },
-      { roleId: "WB", position: "D/WB (L)", slotPos: "DL", mismatchRole: "CD" },
+      { roleId: "GK", position: "GK", slotPos: "GK", mismatchRole: "CF", isGoalkeeper: true },
+      { roleId: "BPCB", position: "DC", slotPos: "DC", mismatchRole: "IF" },
+      { roleId: "WB", position: "D/WB (L)", slotPos: "DL", mismatchRole: "CB" },
       { roleId: "DLP", position: "DM", slotPos: "DM", mismatchRole: "GK" },
-      { roleId: "BBM", position: "MC", slotPos: "MC", mismatchRole: "GK" },
-      { roleId: "IF", position: "AML", slotPos: "AML", mismatchRole: "CD" },
-      { roleId: "AF", position: "ST", slotPos: "ST", mismatchRole: "BPD" },
+      { roleId: "BBM", position: "DM", slotPos: "DM", mismatchRole: "GK" },
+      { roleId: "IF", position: "AML", slotPos: "AML", mismatchRole: "CB" },
+      { roleId: "CF", position: "ST", slotPos: "ST", mismatchRole: "BPCB" },
     ];
 
     for (const tc of cases) {
@@ -190,10 +190,10 @@ describe("tacticalFit — position parser & role rating engine", () => {
       uid: 2,
       name: "Haaland",
       position: "ST",
-      attrs: attrsForRole("AF", 18, 16, 6),
+      attrs: attrsForRole("CF", 18, 16, 6),
     });
 
-    const gkAsStriker = scorePlayerForRole(gk, "AF", "ST");
+    const gkAsStriker = scorePlayerForRole(gk, "CF", "ST");
     const strikerAsGk = scorePlayerForRole(striker, "GK", "GK");
 
     expect(gkAsStriker.familiarity).toBe("out_of_position");
@@ -256,7 +256,7 @@ describe("tacticalFit — strengths vs weaknesses non-overlap regression", () =>
       hasFullAttrs: true,
     });
 
-    const fit = scorePlayerForRole(flatPlayer, "AF", "ST");
+    const fit = scorePlayerForRole(flatPlayer, "CF", "ST");
     expect(fit.strengths.length).toBe(3);
     expect(fit.gaps).toEqual([]);
   });
@@ -273,7 +273,7 @@ describe("tacticalFit — strengths vs weaknesses non-overlap regression", () =>
       hasFullAttrs: false,
     });
 
-    const fit = scorePlayerForRole(estPlayer, "AF", "ST");
+    const fit = scorePlayerForRole(estPlayer, "CF", "ST");
     expect(fit.isEstimated).toBe(true);
     expect(fit.gaps).toEqual([]);
   });
@@ -289,7 +289,7 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
         position: "GK",
         isGoalkeeper: true,
         ca: 168,
-        attrs: attrsForRole("SK", 17, 15, 5),
+        attrs: attrsForRole("BPGK", 17, 15, 5),
       }),
       makeTacticalPlayer({
         refKey: "p_dl",
@@ -302,11 +302,11 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
       makeTacticalPlayer({
         refKey: "p_dcl",
         uid: 3,
-        name: "Natural BPD",
+        name: "Natural BPCB",
         position: "DC",
         ca: 167,
         attrs: makeFullAttrs(7, {
-          ...attrsForRole("BPD", 17, 15, 7),
+          ...attrsForRole("BPCB", 17, 15, 7),
           passing: 19,
           composure: 18,
           vision: 17,
@@ -315,11 +315,11 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
       makeTacticalPlayer({
         refKey: "p_dcr",
         uid: 4,
-        name: "Natural CD",
+        name: "Natural CB",
         position: "DC",
         ca: 165,
         attrs: makeFullAttrs(7, {
-          ...attrsForRole("CD", 17, 15, 7),
+          ...attrsForRole("CB", 17, 15, 7),
           passing: 9,
           vision: 8,
           heading: 19,
@@ -341,34 +341,34 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
         name: "Natural DM",
         position: "DM",
         ca: 170,
-        attrs: attrsForRole("A", 17, 15, 6),
+        attrs: attrsForRole("DM", 17, 15, 6),
       }),
       makeTacticalPlayer({
         refKey: "p_mcl",
         uid: 7,
-        name: "Natural MEZ",
+        name: "Natural CHM",
         position: "MC",
         ca: 166,
         attrs: makeFullAttrs(7, {
-          ...attrsForRole("MEZ", 17, 15, 7),
-          technique: 19,
-          flair: 18,
-          vision: 18,
-          tackling: 9,
+          ...attrsForRole("CHM", 17, 15, 7),
+          dribbling: 19,
+          offTheBall: 19,
+          acceleration: 18,
+          tackling: 8,
         }),
       }),
       makeTacticalPlayer({
         refKey: "p_mcr",
         uid: 8,
-        name: "Natural BBM",
+        name: "Natural CM",
         position: "MC",
         ca: 164,
         attrs: makeFullAttrs(7, {
-          ...attrsForRole("BBM", 17, 15, 7),
-          tackling: 18,
-          stamina: 19,
-          workRate: 19,
-          flair: 8,
+          ...attrsForRole("CM", 17, 15, 7),
+          tackling: 19,
+          decisions: 19,
+          teamwork: 19,
+          dribbling: 8,
         }),
       }),
       makeTacticalPlayer({
@@ -393,7 +393,7 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
         name: "Natural ST",
         position: "ST",
         ca: 172,
-        attrs: attrsForRole("AF", 18, 16, 6),
+        attrs: attrsForRole("CF", 18, 16, 6),
       }),
     ];
   }
@@ -445,7 +445,7 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
         name: "Backup DC",
         position: "DC",
         ca: 134,
-        attrs: attrsForRole("CD", 13, 12, 6),
+        attrs: attrsForRole("CB", 13, 12, 6),
       }),
       makeTacticalPlayer({
         refKey: "b_mc",
@@ -461,7 +461,7 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
         name: "Backup ST",
         position: "ST",
         ca: 136,
-        attrs: attrsForRole("AF", 13, 12, 6),
+        attrs: attrsForRole("CF", 13, 12, 6),
       }),
     ];
 
@@ -508,17 +508,17 @@ describe("tacticalFit — Hungarian Best XI 1-column offset regression", () => {
 
   it("assigns all 11 natural 4-2-3-1 specialists (including AMC & dual DM) without column shift", () => {
     const squad4231: TacticalPlayer[] = [
-      makeTacticalPlayer({ refKey: "k_st", uid: 311, name: "AF", position: "ST", attrs: attrsForRole("AF", 18, 16, 6) }),
+      makeTacticalPlayer({ refKey: "k_st", uid: 311, name: "CF", position: "ST", attrs: attrsForRole("CF", 18, 16, 6) }),
       makeTacticalPlayer({ refKey: "k_amc", uid: 309, name: "AP", position: "AMC", attrs: attrsForRole("AP", 18, 16, 6) }),
       makeTacticalPlayer({ refKey: "k_aml", uid: 308, name: "IF", position: "AML", attrs: attrsForRole("IF", 18, 16, 6) }),
       makeTacticalPlayer({ refKey: "k_amr", uid: 310, name: "IW", position: "AMR", attrs: attrsForRole("IW", 18, 16, 6) }),
       makeTacticalPlayer({ refKey: "k_dml", uid: 306, name: "DLP", position: "DM", attrs: makeFullAttrs(6, { ...attrsForRole("DLP", 18, 16, 6), vision: 19, passing: 19, tackling: 11 }) }),
-      makeTacticalPlayer({ refKey: "k_dmr", uid: 307, name: "BWM", position: "DM", attrs: makeFullAttrs(6, { ...attrsForRole("BWM", 18, 16, 6), aggression: 19, tackling: 19, vision: 9 }) }),
+      makeTacticalPlayer({ refKey: "k_dmr", uid: 307, name: "DM", position: "DM", attrs: makeFullAttrs(6, { ...attrsForRole("DM", 18, 16, 6), concentration: 19, positioning: 19, tackling: 19, vision: 9 }) }),
       makeTacticalPlayer({ refKey: "k_dl", uid: 302, name: "DL", position: "DL", attrs: attrsForRole("WB", 17, 15, 6) }),
-      makeTacticalPlayer({ refKey: "k_dcl", uid: 303, name: "BPD", position: "DC", attrs: makeFullAttrs(6, { ...attrsForRole("BPD", 17, 15, 6), passing: 19, composure: 18 }) }),
-      makeTacticalPlayer({ refKey: "k_dcr", uid: 304, name: "CD", position: "DC", attrs: makeFullAttrs(6, { ...attrsForRole("CD", 17, 15, 6), passing: 8, heading: 19 }) }),
+      makeTacticalPlayer({ refKey: "k_dcl", uid: 303, name: "BPCB", position: "DC", attrs: makeFullAttrs(6, { ...attrsForRole("BPCB", 17, 15, 6), passing: 19, composure: 18 }) }),
+      makeTacticalPlayer({ refKey: "k_dcr", uid: 304, name: "CB", position: "DC", attrs: makeFullAttrs(6, { ...attrsForRole("CB", 17, 15, 6), passing: 8, heading: 19 }) }),
       makeTacticalPlayer({ refKey: "k_dr", uid: 305, name: "DR", position: "DR", attrs: attrsForRole("WB", 17, 15, 6) }),
-      makeTacticalPlayer({ refKey: "k_gk", uid: 301, name: "SK", position: "GK", isGoalkeeper: true, attrs: attrsForRole("SK", 18, 16, 5) }),
+      makeTacticalPlayer({ refKey: "k_gk", uid: 301, name: "BPGK", position: "GK", isGoalkeeper: true, attrs: attrsForRole("BPGK", 18, 16, 5) }),
     ];
 
     const res = computeOptimalBestXI(squad4231, "4-2-3-1-gegenpress", true);
@@ -573,7 +573,7 @@ describe("tacticalFit — formation switching, overrides & edge cases", () => {
       name: "Injured Star",
       position: "ST",
       injured: true,
-      attrs: attrsForRole("AF", 19, 17, 8),
+      attrs: attrsForRole("CF", 19, 17, 8),
     });
 
     const res442 = computeOptimalBestXI(
@@ -680,7 +680,7 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       positionRatings: { DL: 20, WBL: 18, DC: 15, DR: 3 },
       ca: 162,
       attrs: makeFullAttrs(13, {
-        ...attrsForRole("BPD", 15, 14, 13),
+        ...attrsForRole("BPCB", 15, 14, 13),
         passing: 16,
         composure: 16,
         technique: 15,
@@ -698,14 +698,14 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       positionRatings: { DC: 20, DL: 4, DR: 6 },
       ca: 158,
       attrs: makeFullAttrs(12, {
-        ...attrsForRole("BPD", 15, 14, 12),
+        ...attrsForRole("BPCB", 15, 14, 12),
         passing: 14,
         composure: 15,
       }),
     });
 
-    const shawAtDcr = scorePlayerForRole(lukeShaw, "BPD", "DC", "DCR");
-    const cbAtDcr = scorePlayerForRole(rightCb, "BPD", "DC", "DCR");
+    const shawAtDcr = scorePlayerForRole(lukeShaw, "BPCB", "DC", "DCR");
+    const cbAtDcr = scorePlayerForRole(rightCb, "BPCB", "DC", "DCR");
 
     expect(shawAtDcr.familiarity).toBe("accomplished");
     expect(shawAtDcr.positionRating).toBe(15);
@@ -737,8 +737,8 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       ca: 158,
       attrs: rightCb.attrs,
     });
-    const shawLegacyAtDcr = scorePlayerForRole(shawLegacy, "BPD", "DC", "DCR");
-    const cbLegacyAtDcr = scorePlayerForRole(cbLegacy, "BPD", "DC", "DCR");
+    const shawLegacyAtDcr = scorePlayerForRole(shawLegacy, "BPCB", "DC", "DCR");
+    const cbLegacyAtDcr = scorePlayerForRole(cbLegacy, "BPCB", "DC", "DCR");
     expect(shawLegacyAtDcr.isWrongFoot).toBe(true);
     expect(cbLegacyAtDcr.score).toBeGreaterThan(shawLegacyAtDcr.score + 6);
   });
@@ -754,7 +754,7 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       rightFoot: 8,
       positionRatings: { DC: 20 },
       ca: 164,
-      attrs: attrsForRole("BPD", 16, 15, 11),
+      attrs: attrsForRole("BPCB", 16, 15, 11),
     });
     const rightCb = makeTacticalPlayer({
       refKey: "p_rcb",
@@ -766,7 +766,7 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       rightFoot: 20,
       positionRatings: { DC: 20 },
       ca: 164,
-      attrs: attrsForRole("BPD", 16, 15, 11),
+      attrs: attrsForRole("BPCB", 16, 15, 11),
     });
 
     const cbPairFormation = {
@@ -776,8 +776,8 @@ describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & foo
       styleTagVi: "CB",
       descriptionVi: "CB",
       slots: [
-        { id: "DCL", code: "DCL" as const, canonicalPos: "DC" as const, labelVi: "DCL", x: 37, y: 74, defaultRole: "BPD" as const, allowedRoles: ["BPD" as const, "CD" as const] },
-        { id: "DCR", code: "DCR" as const, canonicalPos: "DC" as const, labelVi: "DCR", x: 63, y: 74, defaultRole: "BPD" as const, allowedRoles: ["BPD" as const, "CD" as const] },
+        { id: "DCL", code: "DCL" as const, canonicalPos: "DC" as const, labelVi: "DCL", x: 37, y: 74, defaultRole: "BPCB" as const, allowedRoles: ["BPCB" as const, "CB" as const] },
+        { id: "DCR", code: "DCR" as const, canonicalPos: "DC" as const, labelVi: "DCR", x: 63, y: 74, defaultRole: "BPCB" as const, allowedRoles: ["BPCB" as const, "CB" as const] },
       ],
     };
 

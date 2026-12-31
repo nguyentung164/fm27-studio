@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FM27 Studio</title>
+    <style>
+      :root {
+        --bg-base: #0d1017;
+        --bg-card: #131720;
+        --bg-panel: rgba(20, 25, 36, 0.78);
+        --bg-well: rgba(9, 12, 18, 0.78);
+        --bg-elevated: rgba(34, 41, 56, 0.86);
+        --ink-primary: #f4f6fa;
+        --ink-secondary: #9aa5bc;
+        --ink-muted: #68738c;
+        --accent: #22d36b;
+        --accent-bright: #52f094;
+        --accent-ink: #22d36b;
+        --accent-soft: rgba(34, 211, 107, 0.14);
+        --accent-ring: rgba(34, 211, 107, 0.34);
+        --blue: #3b93ff;
+        --blue-soft: rgba(59, 147, 255, 0.16);
+        --amber: #f4b731;
+        --amber-soft: rgba(244, 183, 49, 0.16);
+        --amber-ink: #f6c44f;
+        --rose: #ff5c6c;
+        --rose-soft: rgba(255, 92, 108, 0.16);
+        --rose-ink: #ff7a87;
+        --subtle-line: rgba(255, 255, 255, 0.08);
+        --pitch-fill: rgba(34, 211, 107, 0.06);
+        --pitch-stroke: rgba(34, 211, 107, 0.28);
+        --pitch-grid: rgba(148, 163, 184, 0.07);
+        --pitch-shadow: rgba(0, 0, 0, 0.28);
+        --hud-bg: rgba(14, 18, 27, 0.86);
+        --hud-stroke: rgba(255, 255, 255, 0.11);
+      }
+
+      html.light {
+        --bg-base: #e7ecf4;
+        --bg-card: #f4f7fb;
+        --bg-panel: rgba(255, 255, 255, 0.82);
+        --bg-well: rgba(224, 230, 240, 0.86);
+        --bg-elevated: rgba(213, 221, 235, 0.9);
+        --ink-primary: #121621;
+        --ink-secondary: #4e5970;
+        --ink-muted: #75819a;
+        --accent: #22d36b;
+        --accent-bright: #14b85a;
+        --accent-ink: #0c9446;
+        --accent-soft: rgba(34, 211, 107, 0.15);
+        --accent-ring: rgba(12, 148, 70, 0.35);
+        --blue: #1d6fe8;
+        --blue-soft: rgba(29, 111, 232, 0.14);
+        --amber: #b77209;
+        --amber-soft: rgba(244, 183, 49, 0.22);
+        --amber-ink: #9a5b04;
+        --rose: #d92d42;
+        --rose-soft: rgba(255, 92, 108, 0.16);
+        --rose-ink: #c62339;
+        --subtle-line: rgba(15, 23, 42, 0.09);
+        --pitch-fill: rgba(15, 157, 76, 0.08);
+        --pitch-stroke: rgba(15, 157, 76, 0.34);
+        --pitch-grid: rgba(15, 23, 42, 0.06);
+        --pitch-shadow: rgba(15, 23, 42, 0.11);
+        --hud-bg: rgba(255, 255, 255, 0.92);
+        --hud-stroke: rgba(15, 23, 42, 0.11);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: var(--bg-card);
+        color: var(--ink-primary);
+        font-family: "Plus Jakarta Sans", "Inter", "Segoe UI Variable Text",
+          "Segoe UI", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Full-bleed edge-to-edge 640x400 frameless splash surface */
+      .splash-root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        color: var(--ink-primary);
+        background:
+          radial-gradient(460px 280px at 78% 18%, rgba(34, 211, 107, 0.2), transparent 68%),
+          radial-gradient(380px 260px at 14% 92%, rgba(59, 147, 255, 0.16), transparent 68%),
+          linear-gradient(135deg, var(--bg-card) 0%, var(--bg-base) 100%);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 28px 30px 20px;
+      }
+
+      /* ============================================================
+         MULTI-LAYERED VECTOR ILLUSTRATION CANVAS (SVG)
+         ============================================================ */
+      .vector-scene {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      /* Layer 1: Floodlight beam gentle sweep */
+      .beam-left {
+        transform-origin: 120px -20px;
+        animation: beamSwingA 8s ease-in-out infinite alternate;
+      }
+      .beam-right {
+        transform-origin: 540px -20px;
+        animation: beamSwingB 9.5s ease-in-out infinite alternate;
+      }
+      @keyframes beamSwingA {
+        from { transform: rotate(-5deg) scale(1); opacity: 0.72; }
+        to { transform: rotate(5deg) scale(1.06); opacity: 1; }
+      }
+      @keyframes beamSwingB {
+        from { transform: rotate(4deg) scale(1.04); opacity: 0.95; }
+        to { transform: rotate(-6deg) scale(0.98); opacity: 0.65; }
+      }
+
+      /* Layer 2: Isometric pitch floating gently */
+      .iso-pitch-group {
+        animation: pitchHover 7s ease-in-out infinite;
+      }
+      @keyframes pitchHover {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-4px); }
+      }
+
+      /* Animated passing-lane tactical vectors */
+      .pass-line {
+        stroke-dasharray: 6 5;
+        animation: passFlow 1.8s linear infinite;
+      }
+      .pass-line.slow {
+        stroke-dasharray: 8 6;
+        animation: passFlow 2.6s linear infinite;
+      }
+      @keyframes passFlow {
+        from { stroke-dashoffset: 44; }
+        to { stroke-dashoffset: 0; }
+      }
+
+      /* Animated ball/signal tracer along tactical curve */
+      .signal-pulse {
+        animation: nodePulse 2.4s ease-in-out infinite;
+      }
+      .signal-pulse.d1 { animation-delay: 0.4s; }
+      .signal-pulse.d2 { animation-delay: 0.9s; }
+      .signal-pulse.d3 { animation-delay: 1.4s; }
+      @keyframes nodePulse {
+        0%, 100% { transform: scale(1); opacity: 0.9; }
+        50% { transform: scale(1.28); opacity: 1; }
+      }
+
+      /* Radar sweep arc on pitch center */
+      .radar-sweep {
+        transform-origin: 454px 192px;
+        animation: spinSlow 6s linear infinite;
+      }
+      @keyframes spinSlow {
+        to { transform: rotate(360deg); }
+      }
+
+      /* Layer 3: Floating Illustrator HUD vector cards */
+      .hud-card-a {
+        animation: floatCardA 5.8s ease-in-out infinite;
+      }
+      .hud-card-b {
+        animation: floatCardB 6.6s ease-in-out infinite;
+      }
+      .hud-card-c {
+        animation: floatCardC 5.2s ease-in-out infinite;
+      }
+      @keyframes floatCardA {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-6px); }
+      }
+      @keyframes floatCardB {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(5px); }
+      }
+      @keyframes floatCardC {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-5px); }
+      }
+
+      /* Sparkline self-draw animation */
+      .spark-path {
+        stroke-dasharray: 96;
+        stroke-dashoffset: 96;
+        animation: drawSpark 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+      @keyframes drawSpark {
+        0% { stroke-dashoffset: 96; opacity: 0.35; }
+        45%, 80% { stroke-dashoffset: 0; opacity: 1; }
+        100% { stroke-dashoffset: 0; opacity: 0.4; }
+      }
+
+      /* Rising ambient bokeh particles */
+      .orb {
+        animation: orbFloat 6s ease-in-out infinite;
+      }
+      .orb.o2 { animation-delay: 1.5s; animation-duration: 7.4s; }
+      .orb.o3 { animation-delay: 2.8s; animation-duration: 5.5s; }
+      @keyframes orbFloat {
+        0%, 100% { transform: translateY(0px); opacity: 0.25; }
+        50% { transform: translateY(-10px); opacity: 0.72; }
+      }
+
+      /* ============================================================
+         FOREGROUND EDITORIAL CONTENT (LEFT COLUMN + BOTTOM BAR)
+         ============================================================ */
+      .splash-main {
+        position: relative;
+        z-index: 2;
+        max-width: 342px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-ink);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 16px;
+        backdrop-filter: blur(8px);
+      }
+
+      .live-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+        animation: dotBlink 1.8s ease-in-out infinite;
+      }
+      @keyframes dotBlink {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.55; transform: scale(0.85); }
+      }
+
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 12px;
+      }
+
+      .emblem-wrap {
+        position: relative;
+        width: 68px;
+        height: 68px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .orbit-svg {
+        position: absolute;
+        inset: -6px;
+        width: 80px;
+        height: 80px;
+        animation: spinSlow 11s linear infinite;
+      }
+
+      .emblem {
+        width: 58px;
+        height: 58px;
+        border-radius: 16px;
+        background: linear-gradient(145deg, #34ee80 0%, #16b85a 65%, #0e9447 100%);
+        color: #03150a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-weight: 900;
+        box-shadow:
+          0 16px 34px -8px rgba(34, 211, 107, 0.58),
+          inset 0 1px 0 rgba(255, 255, 255, 0.5);
+        position: relative;
+        z-index: 2;
+      }
+
+      .emblem-num {
+        font-size: 24px;
+        line-height: 1;
+        letter-spacing: -0.06em;
+      }
+
+      .emblem-sub {
+        font-size: 7.5px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        opacity: 0.85;
+        margin-top: 2px;
+      }
+
+      .brand-titles {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .title-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .title {
+        margin: 0;
+        font-size: 25px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.08;
+        color: var(--ink-primary);
+      }
+
+      .ver-badge {
+        font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace,
+          monospace;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-ink);
+      }
+
+      .subtitle {
+        margin: 0;
+        font-size: 12.2px;
+        font-weight: 500;
+        color: var(--ink-secondary);
+        line-height: 1.42;
+      }
+
+      /* 3 Startup Check Chips */
+      .checks {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 7px;
+        margin-top: 18px;
+      }
+
+      .chk {
+        background: var(--bg-panel);
+        border: none;
+        border-radius: 10px;
+        padding: 7px 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--ink-muted);
+        backdrop-filter: blur(10px);
+        transition: color 0.2s ease, background-color 0.2s ease;
+      }
+
+      .chk.active {
+        color: var(--ink-primary);
+        background: var(--bg-elevated);
+      }
+
+      .chk.done {
+        color: var(--accent-ink);
+        background: var(--accent-soft);
+      }
+
+      .chk.warn {
+        color: var(--amber-ink);
+        background: var(--amber-soft);
+      }
+
+      .chk.error {
+        color: var(--rose-ink);
+        background: var(--rose-soft);
+      }
+
+      .spin {
+        display: inline-block;
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+
+      /* Bottom Full-Width Telemetry & Progress Bar */
+      .splash-bottom {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .prog-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 11.5px;
+      }
+
+      .status-msg {
+        color: var(--ink-secondary);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .status-pct {
+        font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace,
+          monospace;
+        font-weight: 800;
+        color: var(--accent-ink);
+        font-size: 12px;
+        flex-shrink: 0;
+      }
+
+      .track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--bg-well);
+        overflow: hidden;
+      }
+
+      .bar {
+        height: 100%;
+        width: 16%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #16b85a 0%, #22d36b 55%, #86f7b4 100%);
+        box-shadow: 0 0 14px rgba(34, 211, 107, 0.55);
+        transition: width 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        position: relative;
+        overflow: hidden;
+      }
+
+      .bar::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent,
+          rgba(255, 255, 255, 0.58),
+          transparent
+        );
+        animation: shimmer 1.25s ease-in-out infinite;
+      }
+      @keyframes shimmer {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(100%); }
+      }
+
+      .foot {
+        padding-top: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 10.8px;
+        color: var(--ink-muted);
+      }
+
+      .foot-chips {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace,
+          monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="splash-root" data-tauri-drag-region>
+      <!-- ===========================================================
+           LAYERED VECTOR ILLUSTRATION (ISOMETRIC TACTICAL STUDIO)
+           =========================================================== -->
+      <svg
+        class="vector-scene"
+        viewBox="0 0 640 400"
+        preserveAspectRatio="xMidYMid slice"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="beamGradL" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#3b93ff" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#3b93ff" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="beamGradR" x1="50%" y1="0%" x2="50%" y2="100%">
+            <stop offset="0%" stop-color="#22d36b" stop-opacity="0.26" />
+            <stop offset="100%" stop-color="#22d36b" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="pitchSurface" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#22d36b" stop-opacity="0.14" />
+            <stop offset="60%" stop-color="#10b981" stop-opacity="0.06" />
+            <stop offset="100%" stop-color="#3b93ff" stop-opacity="0.04" />
+          </linearGradient>
+          <linearGradient id="sweepGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#22d36b" stop-opacity="0.45" />
+            <stop offset="100%" stop-color="#22d36b" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="sparkFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#22d36b" stop-opacity="0.32" />
+            <stop offset="100%" stop-color="#22d36b" stop-opacity="0" />
+          </linearGradient>
+          <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="3.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="beamBlur" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="14" />
+          </filter>
+          <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
+            <feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#000000" flood-opacity="0.34" />
+          </filter>
+        </defs>
+
+        <!-- Layer 1: Architectural Background Perspective Grid -->
+        <g stroke="var(--pitch-grid)" stroke-width="1">
+          <line x1="0" y1="70" x2="640" y2="70" />
+          <line x1="0" y1="140" x2="640" y2="140" />
+          <line x1="0" y1="210" x2="640" y2="210" />
+          <line x1="0" y1="280" x2="640" y2="280" />
+          <line x1="0" y1="350" x2="640" y2="350" />
+          <line x1="90" y1="0" x2="90" y2="400" />
+          <line x1="190" y1="0" x2="190" y2="400" />
+          <line x1="290" y1="0" x2="290" y2="400" />
+          <line x1="390" y1="0" x2="390" y2="400" />
+          <line x1="490" y1="0" x2="490" y2="400" />
+          <line x1="590" y1="0" x2="590" y2="400" />
+        </g>
+
+        <!-- Layer 1B: Volumetric Stadium Floodlight Cones -->
+        <g filter="url(#beamBlur)">
+          <polygon class="beam-left" points="60,-10 210,-10 340,340 120,340" fill="url(#beamGradL)" />
+          <polygon class="beam-right" points="420,-10 610,-10 560,360 300,340" fill="url(#beamGradR)" />
+        </g>
+
+        <!-- Layer 2: Isometric Vector Tactical Pitch (Right Hero Illustration) -->
+        <g class="iso-pitch-group">
+          <!-- Shadow slab beneath isometric pitch -->
+          <polygon
+            points="356,214 510,124 624,188 470,278"
+            fill="var(--pitch-shadow)"
+            transform="translate(0,14)"
+          />
+          <!-- Main isometric pitch plane -->
+          <polygon
+            points="356,214 510,124 624,188 470,278"
+            fill="url(#pitchSurface)"
+            stroke="var(--pitch-stroke)"
+            stroke-width="1.4"
+          />
+          <!-- Pitch mown grass stripes -->
+          <polygon points="382,199 496,263 516,251 402,187" fill="rgba(34,211,107,0.05)" />
+          <polygon points="422,175 536,239 556,227 442,163" fill="rgba(34,211,107,0.05)" />
+          <polygon points="462,152 576,216 596,204 482,140" fill="rgba(34,211,107,0.05)" />
+
+          <!-- Halfway line & isometric center circle -->
+          <line x1="433" y1="169" x2="547" y2="233" stroke="var(--pitch-stroke)" stroke-width="1.2" />
+          <ellipse
+            cx="490"
+            cy="201"
+            rx="34"
+            ry="20"
+            fill="none"
+            stroke="var(--pitch-stroke)"
+            stroke-width="1.2"
+          />
+
+          <!-- Penalty boxes -->
+          <polygon
+            points="382,229 418,208 468,236 432,257"
+            fill="none"
+            stroke="var(--pitch-stroke)"
+            stroke-width="1.1"
+          />
+          <polygon
+            points="512,145 548,124 598,152 562,173"
+            fill="none"
+            stroke="var(--pitch-stroke)"
+            stroke-width="1.1"
+          />
+
+          <!-- Radar scanner ring on isometric pitch -->
+          <g class="radar-sweep" style="transform-origin: 490px 201px;">
+            <path
+              d="M490,201 L524,201 A34,20 0 0,0 508,184 Z"
+              fill="url(#sweepGrad)"
+            />
+          </g>
+
+          <!-- Animated Tactical Passing Lanes (Bézier curves) -->
+          <path
+            class="pass-line"
+            d="M420,232 Q445,204 476,205"
+            fill="none"
+            stroke="#22d36b"
+            stroke-width="1.7"
+            filter="url(#glowSoft)"
+          />
+          <path
+            class="pass-line slow"
+            d="M476,205 Q516,195 542,164"
+            fill="none"
+            stroke="#52f094"
+            stroke-width="1.7"
+            filter="url(#glowSoft)"
+          />
+          <path
+            class="pass-line"
+            d="M476,205 Q490,174 510,162"
+            fill="none"
+            stroke="#3b93ff"
+            stroke-width="1.4"
+            stroke-opacity="0.85"
+          />
+
+          <!-- Tactical Formation Player Nodes (4-3-3 Vector Pins) -->
+          <g filter="url(#glowSoft)">
+            <!-- GK / DEF -->
+            <circle cx="420" cy="232" r="4.2" fill="#22d36b" />
+            <circle cx="448" cy="234" r="3.4" fill="#22d36b" opacity="0.85" />
+            <circle cx="426" cy="206" r="3.4" fill="#22d36b" opacity="0.85" />
+            <!-- MID -->
+            <circle cx="476" cy="205" r="5" fill="#52f094" />
+            <circle cx="476" cy="205" r="9.5" fill="none" stroke="#22d36b" stroke-width="1.1" opacity="0.55" />
+            <circle cx="498" cy="218" r="3.6" fill="#3b93ff" />
+            <circle cx="468" cy="182" r="3.6" fill="#3b93ff" />
+            <!-- FWD -->
+            <circle cx="510" cy="162" r="3.8" fill="#f4b731" />
+            <circle cx="542" cy="164" r="4.8" fill="#22d36b" />
+            <circle cx="542" cy="164" r="9" fill="none" stroke="#52f094" stroke-width="1.1" opacity="0.55" />
+            <circle cx="556" cy="188" r="3.6" fill="#f4b731" />
+          </g>
+        </g>
+
+        <!-- Layer 3A: Floating Illustrator HUD Card — Attribute Radar Polygon (Top Right) -->
+        <g class="hud-card-a" filter="url(#cardShadow)">
+          <rect
+            x="442"
+            y="34"
+            width="166"
+            height="74"
+            rx="12"
+            fill="var(--hud-bg)"
+          />
+          <!-- Mini Hexagon Attribute Radar -->
+          <g transform="translate(476, 71)">
+            <polygon
+              points="0,-22 19,-11 19,11 0,22 -19,11 -19,-11"
+              fill="none"
+              stroke="var(--subtle-line)"
+              stroke-width="1"
+            />
+            <polygon
+              points="0,-13 11,-6 11,6 0,13 -11,6 -11,-6"
+              fill="none"
+              stroke="var(--subtle-line)"
+              stroke-width="0.9"
+            />
+            <polygon
+              points="0,-19 16,-8 14,10 0,15 -15,8 -13,-10"
+              fill="rgba(34,211,107,0.24)"
+              stroke="#22d36b"
+              stroke-width="1.4"
+            />
+            <circle cx="0" cy="-19" r="2.2" fill="#52f094" />
+            <circle cx="16" cy="-8" r="2.2" fill="#52f094" />
+            <circle cx="-15" cy="8" r="2.2" fill="#52f094" />
+          </g>
+          <text x="508" y="57" fill="var(--ink-muted)" font-size="8.5" font-weight="700" font-family="system-ui, sans-serif">
+            GENIE SCOUT
+          </text>
+          <text x="508" y="74" fill="var(--ink-primary)" font-size="13.5" font-weight="800" font-family="Consolas, monospace">
+            127,080+
+          </text>
+          <rect x="508" y="83" width="46" height="14" rx="7" fill="rgba(34,211,107,0.16)" />
+          <text x="515" y="93" fill="#22d36b" font-size="8.5" font-weight="800" font-family="Consolas, monospace">
+            &lt; 0.8s
+          </text>
+        </g>
+
+        <!-- Layer 3B: Floating Illustrator HUD Card — Live xG & Form Curve (Bottom Right) -->
+        <g class="hud-card-b" filter="url(#cardShadow)">
+          <rect
+            x="458"
+            y="244"
+            width="150"
+            height="62"
+            rx="12"
+            fill="var(--hud-bg)"
+          />
+          <text x="470" y="261" fill="var(--ink-muted)" font-size="8" font-weight="700" font-family="system-ui, sans-serif">
+            RAM TURBO ENGINE
+          </text>
+          <circle cx="592" cy="258" r="3" fill="#22d36b" />
+          <!-- Self-drawing Sparkline -->
+          <path
+            d="M470,295 L488,289 L504,292 L522,279 L540,283 L558,270 L576,274 L596,265 L596,298 L470,298 Z"
+            fill="url(#sparkFill)"
+          />
+          <path
+            class="spark-path"
+            d="M470,295 L488,289 L504,292 L522,279 L540,283 L558,270 L576,274 L596,265"
+            fill="none"
+            stroke="#22d36b"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </g>
+
+        <!-- Layer 3C: Floating Mini Badge — Best XI Hungarian (Mid Right) -->
+        <g class="hud-card-c" filter="url(#cardShadow)">
+          <rect
+            x="356"
+            y="112"
+            width="106"
+            height="34"
+            rx="10"
+            fill="var(--hud-bg)"
+          />
+          <circle cx="371" cy="129" r="5" fill="rgba(59,147,255,0.2)" />
+          <circle cx="371" cy="129" r="2.5" fill="#3b93ff" />
+          <text x="382" y="126" fill="var(--ink-primary)" font-size="9" font-weight="800" font-family="system-ui, sans-serif">
+            Best XI Pro
+          </text>
+          <text x="382" y="138" fill="var(--ink-muted)" font-size="8" font-weight="600" font-family="Consolas, monospace">
+            4-3-3 · 96%
+          </text>
+        </g>
+
+        <!-- Layer 4: Ambient Vector Particles / Bokeh -->
+        <circle class="orb" cx="348" cy="64" r="3" fill="#22d36b" />
+        <circle class="orb o2" cx="614" cy="128" r="2.4" fill="#3b93ff" />
+        <circle class="orb o3" cx="412" cy="284" r="2.6" fill="#f4b731" />
+        <circle class="orb o2" cx="332" cy="240" r="2" fill="#52f094" />
+      </svg>
+
+      <!-- ===========================================================
+           FOREGROUND BRANDING & STARTUP PIPELINE
+           =========================================================== -->
+      <div class="splash-main" data-tauri-drag-region>
+        <div class="eyebrow" data-tauri-drag-region>
+          <span class="live-dot"></span>
+          <span>Football Manager 27 · Pro Suite</span>
+        </div>
+
+        <div class="brand-lockup" data-tauri-drag-region>
+          <div class="emblem-wrap" data-tauri-drag-region>
+            <svg class="orbit-svg" viewBox="0 0 80 80" aria-hidden="true">
+              <circle
+                cx="40"
+                cy="40"
+                r="35"
+                fill="none"
+                stroke="rgba(34,211,107,0.35)"
+                stroke-width="1.4"
+                stroke-dasharray="22 14 8 14"
+                stroke-linecap="round"
+              />
+              <circle cx="40" cy="5" r="2.5" fill="#52f094" />
+            </svg>
+            <div class="emblem">
+              <span class="emblem-num">27</span>
+              <span class="emblem-sub">Studio</span>
+            </div>
+          </div>
+
+          <div class="brand-titles" data-tauri-drag-region>
+            <div class="title-row">
+              <h1 class="title">FM27 Studio</h1>
+              <span class="ver-badge" id="verBadge">v7.3.8</span>
+            </div>
+            <p class="subtitle">
+              In-Game Editor · Genie Scout · Auto-Sim<br />
+              Giao diện 100% tiếng Việt · An toàn Save
+            </p>
+          </div>
+        </div>
+
+        <div class="checks" data-tauri-drag-region>
+          <div class="chk active" id="chk1">
+            <span class="spin">◌</span><span>Tìm FM27</span>
+          </div>
+          <div class="chk" id="chk2">
+            <span>○</span><span>Bridge DLL</span>
+          </div>
+          <div class="chk" id="chk3">
+            <span>○</span><span>Live C++</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===========================================================
+           BOTTOM FULL-WIDTH PROGRESS & TELEMETRY STRIP
+           =========================================================== -->
+      <div class="splash-bottom" data-tauri-drag-region>
+        <div class="prog-header">
+          <span class="status-msg" id="statusMsg">Đang khởi tạo FM27 Studio…</span>
+          <span class="status-pct" id="statusPct">16%</span>
+        </div>
+        <div class="track">
+          <div class="bar" id="progBar"></div>
+        </div>
+        <div class="foot">
+          <span>© 2026 Tung Nguyen · 100% Cục bộ</span>
+          <span class="foot-chips">
+            <span>RAM Turbo &lt; 1s</span>
+            <span>·</span>
+            <span>127.0.0.1:27027</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        // Hydrate saved dark/light theme immediately from shared origin localStorage
+        try {
+          const raw = localStorage.getItem("fm27_studio_settings_v1");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.dark === false) {
+              document.documentElement.classList.add("light");
+            }
+          }
+        } catch (_) {}
+
+        function setCheck(el, state, label) {
+          if (!el) return;
+          el.className = "chk" + (state ? " " + state : "");
+          const ico =
+            state === "done"
+              ? "✓"
+              : state === "warn"
+                ? "!"
+                : state === "error"
+                  ? "✕"
+                  : state === "active"
+                    ? '<span class="spin">◌</span>'
+                    : "○";
+          el.innerHTML =
+            "<span>" +
+            ico +
+            '</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
+            label +
+            "</span>";
+        }
+
+        window.__fm27SplashUpdate = function (payload) {
+          if (!payload || typeof payload !== "object") return;
+          if (typeof payload.dark === "boolean") {
+            document.documentElement.classList.toggle("light", !payload.dark);
+          }
+          if (typeof payload.version === "string" && payload.version.trim()) {
+            const v = payload.version.trim();
+            document.getElementById("verBadge").textContent = v.startsWith("v")
+              ? v
+              : "v" + v;
+          }
+          if (typeof payload.percent === "number") {
+            const pct = Math.max(0, Math.min(100, Math.round(payload.percent)));
+            document.getElementById("progBar").style.width = pct + "%";
+            document.getElementById("statusPct").textContent = pct + "%";
+          }
+          if (typeof payload.message === "string" && payload.message.trim()) {
+            document.getElementById("statusMsg").textContent = payload.message;
+          }
+          if (Array.isArray(payload.checks)) {
+            const defaultLabels = ["Tìm FM27", "Bridge DLL", "Live C++"];
+            const customLabels = Array.isArray(payload.checkLabels)
+              ? payload.checkLabels
+              : [];
+            for (let i = 0; i < 3; i++) {
+              const st = payload.checks[i];
+              const lbl =
+                typeof customLabels[i] === "string" && customLabels[i].trim()
+                  ? customLabels[i].trim()
+                  : defaultLabels[i];
+              if (typeof st === "string") {
+                setCheck(document.getElementById("chk" + (i + 1)), st, lbl);
+              }
+            }
+          }
+        };
+      })();
+    </script>
+  </body>
+</html>

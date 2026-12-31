@@ -84,6 +84,7 @@ import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
+import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppUpdateNotice, BridgeSyncNotice } from "./components/AppUpdateNotice";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useBridgeSync } from "./hooks/useBridgeSync";
@@ -797,6 +798,10 @@ export default function App() {
   const [autoSnapshotEnabled, setAutoSnapshotEnabled] = useState<boolean>(
     DEFAULT_SETTINGS.autoSnapshotEnabled ?? true
   );
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(
+    Boolean(DEFAULT_SETTINGS.onboardingCompleted)
+  );
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
   const readOnlyModeRef = useRef<boolean>(Boolean(DEFAULT_SETTINGS.readOnlyMode));
   const ramWritesDisabledRef = useRef<boolean>(
     Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
@@ -2276,7 +2281,9 @@ export default function App() {
     onRefreshGameLaunch: () => refreshFmProcessStateRef.current(),
   });
 
-  const installBepInEx = isWindows ? bridgeSync.installBepInExAndBridge : undefined;
+  const installBepInEx = isWindows
+    ? () => void bridgeSync.installBepInExAndBridge()
+    : undefined;
   const closeForBridgeSync = isWindows || isReady ? bridgeSync.saveAndCloseThenSync : undefined;
 
   const dashboardSquad = useMemo(
@@ -2600,6 +2607,11 @@ export default function App() {
               ? savedSettings.autoSnapshotEnabled
               : DEFAULT_SETTINGS.autoSnapshotEnabled ?? true
           );
+          const savedOnboardingDone = Boolean(savedSettings.onboardingCompleted);
+          setOnboardingCompleted(savedOnboardingDone);
+          if (!savedOnboardingDone) {
+            setOnboardingOpen(true);
+          }
           const savedReadOnly = Boolean(savedSettings.readOnlyMode);
           const savedRamWritesDisabled = Boolean(
             savedSettings.ramWritesDisabled
@@ -2643,6 +2655,162 @@ export default function App() {
     };
   }, []);
 
+  // Native Tauri full-bleed Splash Screen lifecycle (sequential visible stages, never blocks startup)
+  useEffect(() => {
+    let cancelled = false;
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+    void (async () => {
+      // Stage 1: Settings + Game folder detection (also start live status probe early in background!)
+      await desktopApi.updateSplashState({
+        message: "Đang tải cài đặt & dò thư mục Football Manager 27…",
+        percent: 24,
+        checks: ["active", "", ""],
+        checkLabels: ["Tìm FM27", "Bridge DLL", "Live C++"],
+      });
+
+      const earlyLiveProbePromise = bridgeApi.getStatus().catch(() => null);
+
+      const [, syncStatus] = await Promise.all([
+        Promise.race([hydrationPromiseRef.current.catch(() => {}), wait(3000)]),
+        Promise.race([
+          desktopApi.getBridgeSyncStatus().catch(() => null),
+          wait(3000).then(() => null),
+        ]),
+      ]);
+      if (cancelled) return;
+
+      const gameDetected = Boolean(syncStatus?.gameRoot);
+      const fmRunning = Boolean(syncStatus?.gameRunning);
+      const chk1: "done" | "warn" = gameDetected ? "done" : "warn";
+      const lbl1 = gameDetected ? "Tìm FM27" : "Chưa thấy FM27";
+
+      // Stage 2: Show FM27 result + start Bridge DLL check
+      await desktopApi.updateSplashState({
+        message: gameDetected
+          ? "Đã thấy FM27 · Đang kiểm tra trạng thái FM27StudioBridge.dll…"
+          : "Chưa tự thấy thư mục FM27 · Đang kiểm tra cấu hình Bridge…",
+        percent: 52,
+        checks: [chk1, "active", ""],
+        checkLabels: [lbl1, "Bridge DLL", "Live C++"],
+      });
+      await wait(440);
+      if (cancelled) return;
+
+      const bridgeOk = Boolean(syncStatus?.isUpToDate || syncStatus?.isAhead);
+      const bridgeNeedsSetup = Boolean(
+        syncStatus &&
+          (syncStatus.state === "needs_bepinex" ||
+            syncStatus.state === "ready_to_sync" ||
+            syncStatus.state === "waiting_for_game_close" ||
+            syncStatus.state === "needs_game_dir")
+      );
+      const bridgeFailed = Boolean(
+        !syncStatus || (!syncStatus.ok && !bridgeNeedsSetup)
+      );
+
+      const chk2: "done" | "warn" | "error" = bridgeOk
+        ? "done"
+        : bridgeFailed
+          ? "error"
+          : "warn";
+      const lbl2 = bridgeOk
+        ? "Bridge DLL"
+        : syncStatus?.state === "needs_bepinex"
+          ? "Cần cài Bridge"
+          : syncStatus?.state === "waiting_for_game_close"
+            ? "Chờ đóng FM27"
+            : syncStatus?.state === "needs_game_dir"
+              ? "Chưa có thư mục"
+              : bridgeFailed
+                ? "Lỗi Bridge"
+                : "Cần đồng bộ";
+
+      // Stage 3: Show Bridge DLL result + await Live C++ Bridge probe
+      await desktopApi.updateSplashState({
+        message: bridgeOk
+          ? `Bridge DLL v${syncStatus?.installedVersion || APP_VERSION} đã khớp · Đang dò kết nối Live C++…`
+          : `Trạng thái Bridge: ${lbl2} · Đang kiểm tra kết nối Live C++…`,
+        percent: 78,
+        checks: [chk1, chk2, "active"],
+        checkLabels: [lbl1, lbl2, "Live C++"],
+      });
+
+      const probeBudgetMs = fmRunning ? 1800 : 450;
+      let [liveProbe] = await Promise.all([
+        Promise.race([
+          earlyLiveProbePromise,
+          wait(probeBudgetMs).then(() => null),
+        ]),
+        wait(460),
+      ]);
+      if (cancelled) return;
+
+      // If FM27 is running and the first early probe failed (e.g. cold startup race), try one quick re-probe
+      if (!liveProbe?.connected && fmRunning) {
+        liveProbe = await Promise.race([
+          bridgeApi.getStatus().catch(() => null),
+          wait(900).then(() => null),
+        ]);
+        if (cancelled) return;
+      }
+
+      const effectiveLive =
+        liveProbe?.connected
+          ? liveProbe
+          : statusRef.current?.connected
+            ? statusRef.current
+            : null;
+      const liveReady = Boolean(effectiveLive?.connected && effectiveLive?.ready);
+      const liveConnectedOnly = Boolean(
+        effectiveLive?.connected && !effectiveLive?.ready
+      );
+
+      const chk3: "done" | "warn" = liveReady ? "done" : "warn";
+      const lbl3 = liveReady
+        ? "Live C++"
+        : liveConnectedOnly
+          ? "Chờ nạp Save"
+          : fmRunning
+            ? !bridgeOk
+              ? "Cần mở lại FM27"
+              : "Đang nạp Bridge"
+            : "Chờ mở FM27";
+
+      const finalMsg = liveReady
+        ? `Đã kết nối ${effectiveLive?.club?.name || "Football Manager 27"} — Sẵn sàng!`
+        : liveConnectedOnly
+          ? "Đã thấy FM27 đang chạy — vào file save để tự kết nối Live!"
+          : fmRunning
+            ? !bridgeOk
+              ? "FM27 đang chạy bản Bridge cũ — lưu & đóng game để cập nhật 1 chạm…"
+              : "FM27 đang chạy — đang chờ Bridge khởi tạo hoặc nạp file save…"
+            : !gameDetected
+              ? "Chưa thấy FM27 — mở trình thiết lập để chọn thư mục game…"
+              : !bridgeOk
+                ? "Cần đồng bộ Bridge — đang mở FM27 Studio để xử lý 1 chạm…"
+                : "Sẵn sàng! (Mở FM27 & nạp save để tự kết nối Live)";
+
+      // Stage 4: Show all 3 final results clearly at 100% before handing off
+      await desktopApi.updateSplashState({
+        message: finalMsg,
+        percent: 100,
+        checks: [chk1, chk2, chk3],
+        checkLabels: [lbl1, lbl2, lbl3],
+      });
+      await wait(580);
+
+      if (!cancelled) {
+        await desktopApi.finishSplash();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Persist Settings whenever user updates them (post-hydration)
   useEffect(() => {
     if (!settingsLoadedRef.current) return;
@@ -2660,6 +2828,7 @@ export default function App() {
         weightUnit,
         autoSnapshotEnabled,
         freezeAutoMigratedV2: true,
+        onboardingCompleted,
       })
       .catch(() => {});
   }, [
@@ -2674,6 +2843,7 @@ export default function App() {
     heightUnit,
     weightUnit,
     autoSnapshotEnabled,
+    onboardingCompleted,
   ]);
 
   // =========================================================================
@@ -9733,7 +9903,7 @@ export default function App() {
           onDismiss={appUpdater.dismiss}
         />
       )}
-      {!appUpdater.notice && bridgeSync.notice && (
+      {!onboardingOpen && !appUpdater.notice && bridgeSync.notice && (
         <BridgeSyncNotice
           notice={bridgeSync.notice}
           canSaveAndQuit={isConnected && isReady}
@@ -11082,6 +11252,7 @@ export default function App() {
                     (status?.ramTurbo?.quarantineCount ?? 0) > 0
                 )}
                 onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+                onOpenOnboarding={() => setOnboardingOpen(true)}
                 appUpdate={appUpdater.supported ? {
                   version: APP_VERSION,
                   busyLabel:
@@ -12561,6 +12732,70 @@ export default function App() {
         onConfirm={() => void handleConfirmQuitGame(false)}
         onCancel={() => {
           if (quickSimBusy !== "quit") setGameConfirmModal(null);
+        }}
+      />
+
+      {/* First-Run 3-Step Onboarding & Setup Wizard */}
+      <OnboardingWizard
+        open={onboardingOpen}
+        appVersion={APP_VERSION}
+        dark={dark}
+        isWindows={isWindows}
+        isMac={isMac}
+        isMaximized={isMaximized}
+        onMinimizeWindow={() => desktopApi.minimize().catch(() => {})}
+        onToggleMaximizeWindow={() => desktopApi.toggleMaximize().catch(() => {})}
+        onCloseWindow={() => desktopApi.close().catch(() => {})}
+        bridgeStatus={bridgeSync.status}
+        bridgeBusy={bridgeSync.busy}
+        installingBepInEx={bridgeSync.installingBepInEx}
+        bepinexProgress={bridgeSync.bepinexProgress}
+        bridgeErrorMessage={
+          bridgeSync.notice?.kind === "error" ? bridgeSync.notice.message : null
+        }
+        fmProcessRunning={fmProcessRunning}
+        launchingGame={quickSimBusy === "launch"}
+        isConnected={isConnected}
+        isReady={isReady}
+        status={status}
+        onRefreshGameDetection={async () => {
+          await bridgeSync.refreshStatus();
+          await refreshFmProcessStateRef.current();
+        }}
+        onPickGameFolder={async () => {
+          await bridgeSync.pickGameFolderAndSync();
+        }}
+        onInstallBepInEx={async (hideConsole) => {
+          await bridgeSync.installBepInExAndBridge({ hideConsole });
+        }}
+        onSyncBridgeNow={async () => {
+          await bridgeSync.syncNow();
+        }}
+        onSaveAndCloseGame={async () => {
+          await bridgeSync.saveAndCloseThenSync();
+        }}
+        onToggleBepInExConsole={async (hide) => {
+          try {
+            await desktopApi.setBepInExConsoleHidden(hide);
+            pushToast(
+              hide ? "Đã ẩn cửa sổ Console đen" : "Đã bật lại cửa sổ Console",
+              "Cấu hình BepInEx.cfg sẽ có hiệu lực từ lần mở FM27 tiếp theo.",
+              "success"
+            );
+          } catch (err) {
+            pushToast(
+              "Không thể cập nhật BepInEx.cfg",
+              err instanceof Error ? err.message : String(err),
+              "warning"
+            );
+          }
+        }}
+        onLaunchGame={isWindows ? handleLaunchGame : undefined}
+        onComplete={(dontShowAgain) => {
+          setOnboardingOpen(false);
+          if (dontShowAgain) {
+            setOnboardingCompleted(true);
+          }
         }}
       />
 
