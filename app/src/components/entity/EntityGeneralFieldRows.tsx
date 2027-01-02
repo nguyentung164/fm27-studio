@@ -1,10 +1,7 @@
 import React from "react";
 import {
   Calendar,
-  Check,
-  ChevronDown,
   Database,
-  ListFilter,
   Loader2,
   Lock,
   Minus,
@@ -13,8 +10,8 @@ import {
   RefreshCw,
   Search,
   Trash2,
-  X,
 } from "lucide-react";
+import { AppSelect } from "../ui/AppSelect";
 import type { FieldItem, FieldOption } from "../../types";
 import {
   formatHeightByUnit,
@@ -39,7 +36,6 @@ import { matchInjuryEntry } from "../../utils/injuryCatalog";
 import {
   cleanPathLabel,
   formatMoney,
-  matchesQuery,
   normalizeBoolString,
   normalizeSearch,
 } from "../../utils/text";
@@ -51,7 +47,6 @@ import {
 import {
   barTone,
   calcRemainingContractLabel,
-  CLUB_COLOR_SWATCHES,
   CONTRACT_EXPIRY_FIELD_RX,
   DOB_FIELD_RX,
   fatigueTone,
@@ -76,6 +71,8 @@ export function renderGeneralFieldCard(
     entity,
     dark,
     connected,
+    readOnlyMode,
+    kitColorsLockedByLicense,
     currencySymbol,
     wagePeriod,
     heightUnit,
@@ -104,10 +101,6 @@ export function renderGeneralFieldCard(
     flushPendingColorCommitRef,
     dateTextDrafts,
     setDateTextDrafts,
-    openEnumKey,
-    setOpenEnumKey,
-    enumSearch,
-    setEnumSearch,
     fieldMetaCache,
     fieldMetaError,
     loadingMetaKey,
@@ -122,7 +115,6 @@ export function renderGeneralFieldCard(
     handleNumericInputChange,
     handleNumericInputKeyDown,
     handleNumericInputBlur,
-    handleToggleEnumDropdown,
     loadFieldMetaForField,
     handleClearDbRecordField,
     onOpenDbPicker,
@@ -146,6 +138,39 @@ export function renderGeneralFieldCard(
       ? "field-vault-modified bg-[var(--bg-row-alt)] hover:bg-[var(--bg-row-hover)]"
       : "bg-[var(--bg-row-alt)] hover:bg-[var(--bg-row-hover)]"
   }`;
+
+  // Non-color club kit fields locked while FM27 licensed kits toggle is ON
+  if (f.isKitField && !f.isKitColor && kitColorsLockedByLicense) {
+    const shownVal = f.displayValue || val || "—";
+    return (
+      <div
+        key={f.id}
+        className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <span
+            className="text-[12px] font-medium ink-primary truncate"
+            title={f.name}
+          >
+            {f.name}
+          </span>
+          <span
+            title="Đang bật áo bản quyền — bấm 'Dùng màu tùy chỉnh' phía trên để mở khóa"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/12 text-amber-400 text-[9.5px] font-semibold shrink-0 leading-none"
+          >
+            <Lock className="w-2.5 h-2.5 shrink-0" />
+            <span>Bản quyền</span>
+          </span>
+        </div>
+        <span
+          className="text-[11.5px] font-semibold ink-secondary truncate max-w-[200px]"
+          title={shownVal}
+        >
+          {shownVal}
+        </span>
+      </div>
+    );
+  }
 
   // 1. CURRENCY Compact Row
   if (sem === "currency") {
@@ -565,21 +590,16 @@ export function renderGeneralFieldCard(
         : "Đang nhập..."
       : `ID #${safeNum}`;
 
-    const isDropdownOpen = openEnumKey === sk;
     const isLoadingOptions = loadingMetaKey === sk;
-    const filteredOptions = isDropdownOpen
-      ? cachedOptions.filter((opt) =>
-          matchesQuery(`${opt.label} ${opt.value}`, enumSearch)
-        )
-      : [];
+    const selectOptions = cachedOptions.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      hint: `#${opt.value}`,
+      searchText: `${opt.label} ${opt.value}`,
+    }));
 
     return (
-      <div
-        key={f.id}
-        className={`${rowTone} px-2.5 py-1.5 space-y-1.5 ${
-          isDropdownOpen ? "lg:col-span-2" : ""
-        }`}
-      >
+      <div key={f.id} className={`${rowTone} px-2.5 py-1.5 min-h-[38px]`}>
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span
@@ -601,178 +621,112 @@ export function renderGeneralFieldCard(
 
           <div className="flex items-center gap-1.5 shrink-0">
             {!f.isReadOnly && hasLoadFieldMeta ? (
-              <button
-                type="button"
+              <AppSelect
+                value={trimmedVal}
+                onChange={(nextVal) => commitFieldChange(f, nextVal)}
+                options={selectOptions}
+                placeholder={<span className="ink-primary">{enumLabel}</span>}
                 disabled={!connected}
+                loading={isLoadingOptions}
+                size="sm"
+                align="end"
+                menuWidth={240}
+                searchable={selectOptions.length > 8}
+                searchPlaceholder={`Tìm trong ${selectOptions.length} lựa chọn...`}
+                aria-label={f.name}
                 title={
                   !connected
                     ? "Chưa kết nối FM27"
                     : `${enumLabel} — bấm để chọn từ danh sách`
                 }
-                onClick={() => void handleToggleEnumDropdown(f)}
-                className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[11px] font-semibold transition cursor-pointer max-w-[168px] disabled:opacity-45 disabled:cursor-not-allowed ${
-                  isDropdownOpen
-                    ? "bg-accent-soft text-accent"
-                    : "bg-accent-soft text-accent hover:brightness-110"
-                }`}
-              >
-                {isLoadingOptions ? (
-                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                ) : (
-                  <ListFilter className="w-3 h-3 shrink-0 opacity-80" />
-                )}
-                <span className="truncate">{enumLabel}</span>
-                <ChevronDown
-                  className={`w-3 h-3 shrink-0 transition-transform ${
-                    isDropdownOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
+                onOpen={() => {
+                  if (!fieldMetaCache.has(sk)) {
+                    void loadFieldMetaForField(f);
+                  }
+                }}
+                emptyText={
+                  metaError ? (
+                    <div className="py-1 text-center space-y-1.5">
+                      <div
+                        className={`text-[11px] font-medium ${
+                          dark ? "text-rose-400" : "text-rose-600"
+                        }`}
+                      >
+                        {metaError}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        onClick={() => void loadFieldMetaForField(f)}
+                        className="btn-tonal inline-flex items-center gap-1 h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Thử lại</span>
+                      </button>
+                    </div>
+                  ) : (
+                    "Không có danh sách chọn — dùng nút − / + hoặc nhập số"
+                  )
+                }
+                className="surface-well h-7 px-2.5 rounded-lg text-[11.5px] font-semibold ink-primary max-w-[196px] hover:bg-[var(--bg-row-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              />
             ) : (
               <span
-                className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent-soft text-accent truncate max-w-[150px]"
+                className="px-2 py-0.5 rounded-md text-[11px] font-semibold surface-well ink-primary truncate max-w-[170px]"
                 title={enumLabel}
               >
                 {enumLabel}
               </span>
             )}
 
-            <div className="flex items-center gap-0.5">
-              {!f.isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
-                  }
-                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
-                >
-                  <Minus className="w-2.5 h-2.5" />
-                </button>
-              )}
-              <input
-                type="text"
-                inputMode="numeric"
-                disabled={f.isReadOnly}
-                value={val}
-                onFocus={() => handleNumericInputFocus(f)}
-                onChange={(e) => handleNumericInputChange(f, e.target.value)}
-                onKeyDown={handleNumericInputKeyDown}
-                onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
-                className="surface-well w-10 h-6.5 text-center text-[11.5px] font-bold tabular-nums rounded-md ink-primary outline-none disabled:opacity-55"
-              />
-              {!f.isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitFieldChange(
-                      f,
-                      String(
-                        f.max !== undefined
-                          ? Math.min(f.max, safeNum + 1)
-                          : safeNum + 1
+            {!f.isKitField && (
+              <div className="flex items-center gap-0.5">
+                {!f.isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
+                    }
+                    className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                  </button>
+                )}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  disabled={f.isReadOnly}
+                  value={val}
+                  onFocus={() => handleNumericInputFocus(f)}
+                  onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                  onKeyDown={handleNumericInputKeyDown}
+                  onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
+                  className="surface-well w-10 h-6.5 text-center text-[11.5px] font-bold tabular-nums rounded-md ink-primary outline-none disabled:opacity-55"
+                />
+                {!f.isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitFieldChange(
+                        f,
+                        String(
+                          f.max !== undefined
+                            ? Math.min(f.max, safeNum + 1)
+                            : safeNum + 1
+                        )
                       )
-                    )
-                  }
-                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
-                >
-                  <Plus className="w-2.5 h-2.5" />
-                </button>
-              )}
-            </div>
+                    }
+                    className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            )}
 
             {renderCardBadges(ctx, f, val, vaultRec, freezeRule)}
           </div>
         </div>
-
-        {isDropdownOpen && (
-          <div className="surface-well rounded-xl p-2 space-y-1.5 animate-enter">
-            {isLoadingOptions ? (
-              <div className="flex items-center justify-center gap-2 py-3 text-[11.5px] ink-muted">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                <span>Đang tải danh sách lựa chọn từ FM27...</span>
-              </div>
-            ) : metaError ? (
-              <div className="py-2 px-2 text-center space-y-1.5">
-                <div
-                  className={`text-[11.5px] font-medium ${
-                    dark ? "text-rose-400" : "text-rose-600"
-                  }`}
-                >
-                  {metaError}
-                </div>
-                <button
-                  type="button"
-                  disabled={!connected}
-                  onClick={() => void loadFieldMetaForField(f)}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Thử lại</span>
-                </button>
-              </div>
-            ) : cachedOptions.length === 0 ? (
-              <div className="py-2 px-2 text-center text-[11.5px] ink-muted">
-                Không có danh sách chọn — dùng nút − / + hoặc nhập số
-              </div>
-            ) : (
-              <>
-                <div className="surface-card flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg">
-                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-                  <input
-                    type="text"
-                    value={enumSearch}
-                    onChange={(e) => setEnumSearch(e.target.value)}
-                    placeholder={`Tìm trong ${cachedOptions.length} lựa chọn...`}
-                    className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
-                  />
-                  {enumSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setEnumSearch("")}
-                      className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="max-h-[180px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-0.5 pr-0.5">
-                  {filteredOptions.length === 0 ? (
-                    <div className="col-span-full py-2.5 text-center text-[11.5px] ink-muted">
-                      Không có mục nào khớp &ldquo;{enumSearch}&rdquo;
-                    </div>
-                  ) : (
-                    filteredOptions.map((opt) => {
-                      const isSelected = opt.value.trim() === trimmedVal;
-                      return (
-                        <button
-                          key={`${opt.value}-${opt.label}`}
-                          type="button"
-                          onClick={() => {
-                            commitFieldChange(f, opt.value);
-                            setOpenEnumKey(null);
-                            setEnumSearch("");
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left text-[11.5px] transition cursor-pointer ${
-                            isSelected
-                              ? "bg-accent-soft text-accent font-semibold"
-                              : "row-interactive ink-primary"
-                          }`}
-                        >
-                          <span className="truncate">{opt.label}</span>
-                          <span className="inline-flex items-center gap-1 shrink-0 text-[10px] font-mono-code tabular-nums ink-muted">
-                            <span>#{opt.value}</span>
-                            {isSelected && <Check className="w-3 h-3 text-accent" />}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
       </div>
     );
   }
@@ -954,8 +908,11 @@ export function renderGeneralFieldCard(
       normalizeHexColor(f.displayValue) ??
       parseRgba(f.displayValue || "")?.hex ??
       null;
+    const lockedByLicense = Boolean(f.isKitColor && kitColorsLockedByLicense);
     const canEditColor =
-      !f.isReadOnly && (f.kind === "color" || Boolean(resolvedHex));
+      !f.isReadOnly &&
+      (!f.isKitColor || (connected && !readOnlyMode && !lockedByLicense)) &&
+      (f.kind === "color" || Boolean(resolvedHex));
     const hexInputVal =
       colorTextDrafts[sk] !== undefined
         ? colorTextDrafts[sk]
@@ -1006,7 +963,17 @@ export function renderGeneralFieldCard(
             <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
               {f.name}
             </span>
-            <Lock className="w-3 h-3 ink-muted shrink-0" />
+            {lockedByLicense ? (
+              <span
+                title="Đang bật áo bản quyền — bấm 'Dùng màu tùy chỉnh' phía trên để mở khóa"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/12 text-amber-400 text-[9.5px] font-semibold shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Bản quyền</span>
+              </span>
+            ) : (
+              <Lock className="w-3 h-3 ink-muted shrink-0" />
+            )}
           </div>
           {resolvedHex ? (
             <div className="inline-flex items-center gap-1.5 surface-elevated px-2 py-0.5 rounded-md shrink-0">
@@ -1043,51 +1010,9 @@ export function renderGeneralFieldCard(
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden sm:flex items-center gap-1">
-            {CLUB_COLOR_SWATCHES.slice(0, 6).map((sw) => {
-              const isCurrent = resolvedHex === sw.hex;
-              return (
-                <button
-                  key={sw.hex}
-                  type="button"
-                  title={`${sw.name} (${sw.hex})`}
-                  onClick={() => {
-                    if (
-                      pendingColorCommitRef.current &&
-                      pendingColorCommitRef.current.field.stableKey !== sk
-                    ) {
-                      flushPendingColorCommitRef.current();
-                    } else {
-                      if (colorCommitTimerRef.current) {
-                        clearTimeout(colorCommitTimerRef.current);
-                        colorCommitTimerRef.current = null;
-                      }
-                      pendingColorCommitRef.current = null;
-                      setColorPickerPreview(null);
-                    }
-                    setColorTextDrafts((prev) => {
-                      if (!(sk in prev)) return prev;
-                      const next = { ...prev };
-                      delete next[sk];
-                      return next;
-                    });
-                    commitFieldChange(f, sw.hex);
-                  }}
-                  style={{
-                    backgroundColor: sw.hex,
-                    boxShadow: isCurrent
-                      ? "0 0 0 1.5px var(--accent)"
-                      : swatchInsetShadow,
-                  }}
-                  className="w-4 h-4 rounded-[4px] shrink-0 transition-transform hover:scale-115 cursor-pointer"
-                />
-              );
-            })}
-          </div>
-
           <label
-            className="relative w-6 h-6 rounded-md overflow-hidden shrink-0 cursor-pointer transition-transform hover:scale-105"
-            title="Mở bảng chọn màu hệ thống"
+            className="relative w-11 h-6.5 rounded-md overflow-hidden shrink-0 cursor-pointer transition-transform hover:scale-105 hover:ring-2 hover:ring-[var(--accent)]"
+            title={`Bấm để chọn màu tự do (${f.name})`}
             style={{
               backgroundColor: resolvedHex ?? "#111827",
               boxShadow: swatchInsetShadow,
@@ -1095,6 +1020,7 @@ export function renderGeneralFieldCard(
           >
             <input
               type="color"
+              aria-label={`Chọn màu ${f.name}`}
               value={resolvedHex ?? "#111827"}
               onChange={(e) => {
                 const norm = normalizeHexColor(e.target.value);
@@ -1127,6 +1053,7 @@ export function renderGeneralFieldCard(
 
           <input
             type="text"
+            aria-label={`Mã màu ${f.name}`}
             value={hexInputVal}
             maxLength={7}
             placeholder="#RRGGBB"

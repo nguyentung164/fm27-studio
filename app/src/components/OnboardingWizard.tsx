@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import appLogo from "../assets/logo.png";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -264,9 +265,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         {/* Top Context Row */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-accent font-extrabold text-[12px] tracking-tight flex items-center justify-center shrink-0 shadow-sm">
-              27
-            </span>
+            <img
+              src={appLogo}
+              alt="FM27 Studio"
+              draggable={false}
+              className="w-7 h-7 rounded-lg shrink-0 object-contain shadow-[0_2px_8px_rgba(34,211,107,0.22)] select-none"
+            />
             <div className="flex items-baseline gap-2 flex-wrap">
               <span className="text-[14px] font-extrabold ink-primary">
                 FM27 Studio

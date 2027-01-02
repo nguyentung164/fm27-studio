@@ -1,6 +1,6 @@
 [package]
 name = "fm27-studio"
-version = "7.3.9"
+version = "7.4.0"
 description = "FM27 Studio - Real-Time Editor for Football Manager 27"
 authors = ["NQT"]
 license-file = "../../LICENSE"

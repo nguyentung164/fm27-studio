@@ -308,7 +308,7 @@ const IGE_ADMIN_ACTIONS: ActionSpec[] = [
     action: "TeamContainerAllowLicensedKits",
     target: "club",
     title: "Mở khóa sửa áo đấu bản quyền",
-    desc: "Cho phép chỉnh sửa áo đấu của các CLB có bản quyền chính thức.",
+    desc: "Bật/tắt tùy chọn áo đấu bản quyền cho CLB đang quản lý. Để xem trạng thái trực tiếp và chỉnh màu áo cho bất kỳ CLB nào, vào CLB → Áo đấu.",
     icon: Shirt,
     tintDark: "text-emerald-300 bg-emerald-500/15",
     tintLight: "text-emerald-700 bg-emerald-500/12",
@@ -683,10 +683,13 @@ function buildActionLivePreview(
 
     case "TeamContainerAllowLicensedKits":
       return make(
-        "Áo đấu bản quyền bị khóa chỉnh sửa",
-        [`Các CLB có bản quyền chính thức như ${clubName} mặc định bị ẩn/khóa phần sửa áo đấu.`],
-        "Mở khóa sửa áo đấu bản quyền",
-        ["Cho phép tùy biến màu sắc & mẫu áo đấu cho các CLB có bản quyền trong FM27."]
+        "Tùy chọn áo đấu bản quyền của CLB",
+        [
+          `Các CLB có bản quyền như ${clubName} sẽ chặn đổi màu áo khi tùy chọn này đang bật.`,
+          "Lệnh này là công tắc bật/tắt. Để xem trạng thái hiện tại và chỉnh màu áo trực tiếp, hãy mở tab CLB → Áo đấu.",
+        ],
+        "Đảo trạng thái áo đấu bản quyền",
+        ["Tắt áo bản quyền để tự do đổi màu áo và áp dụng vào trận 3D (hoặc bật lại mẫu chính thức nếu đã tắt)."]
       );
 
     case "ClubRemoveBoardObjective":

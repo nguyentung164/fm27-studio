@@ -8,7 +8,7 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Loader2, Search } from "lucide-react";
 import { matchesQuery, normalizeSearch } from "../../utils/text";
 
 /**
@@ -68,6 +68,8 @@ export interface AppSelectProps {
   emptyText?: React.ReactNode;
   /** Hide the chevron in the trigger. */
   hideChevron?: boolean;
+  /** Show a subtle loading spinner in the trigger and popup when options are fetching lazily. */
+  loading?: boolean;
   /**
    * Keydown on the trigger while the popup is CLOSED (e.g. Enter-to-submit).
    * Call `e.preventDefault()` to suppress the default open behaviour.
@@ -113,6 +115,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
   onOpen,
   emptyText = "Không có lựa chọn phù hợp",
   hideChevron = false,
+  loading = false,
   onKeyDown,
 }) => {
   const reactId = useId();
@@ -529,7 +532,12 @@ export const AppSelect: React.FC<AppSelectProps> = ({
               aria-label={ariaLabel ?? title}
               className="overflow-y-auto min-h-0 flex-1 space-y-0.5 max-w-[480px]"
             >
-              {rows.length > 0 ? (
+              {loading && rows.length === 0 ? (
+                <div className="px-2.5 py-2.5 text-[11.5px] ink-muted inline-flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                  <span>Đang tải danh sách...</span>
+                </div>
+              ) : rows.length > 0 ? (
                 rows
               ) : (
                 <div className="px-2.5 py-2 text-[11.5px] ink-muted">{emptyText}</div>
@@ -564,11 +572,14 @@ export const AppSelect: React.FC<AppSelectProps> = ({
           {icon && <span className="shrink-0 inline-flex">{icon}</span>}
           <span className={`truncate ${selectedOption == null ? "ink-muted" : ""}`}>{triggerContent}</span>
         </span>
-        {!hideChevron && (
-          <ChevronDown
-            className={`ml-1 w-3 h-3 shrink-0 opacity-75 transition-transform ${open ? "rotate-180" : ""}`}
-          />
-        )}
+        {!hideChevron &&
+          (loading ? (
+            <Loader2 className="ml-1 w-3 h-3 shrink-0 animate-spin text-accent" />
+          ) : (
+            <ChevronDown
+              className={`ml-1 w-3 h-3 shrink-0 opacity-75 transition-transform ${open ? "rotate-180" : ""}`}
+            />
+          ))}
       </button>
       {menu}
     </>

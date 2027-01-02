@@ -222,8 +222,9 @@ namespace FM27StudioBridge
 
     internal struct SectionTreeHop
     {
-        public string ListProp; // "Sections" | "SegmentedSections" (or groupName at hop 0)
+        public string ListProp; // "Sections", "SegmentedSections", "Fields", "Rows", or the section group at hop 0
         public int Index;
+        public string KitNodeName;
     }
 
     internal static class WriteRefreshPathHelper
@@ -629,6 +630,8 @@ namespace FM27StudioBridge
         public SectionTreeHop[] TreeHops;
         public int LeafIndex = -1;
         public bool IsTableCell;
+        public bool IsKitColor;
+        public bool IsKitField;
         public string Value;
         public string DisplayValue;
         public bool IsReadOnly;

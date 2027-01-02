@@ -4,8 +4,6 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
-  Check,
-  ChevronDown,
   ExternalLink,
   GitCompareArrows,
   Globe,
@@ -17,6 +15,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { AppSelect } from "./ui/AppSelect";
 import type {
   EntityResponse,
   SimilarPlayerMatch,
@@ -219,7 +218,6 @@ export function SimilarPlayersModal({
   const [minPa, setMinPa] = useState<number | undefined>(undefined);
   const [contractFilter, setContractFilter] = useState<ContractFilter>("all");
   const [genderFilter, setGenderFilter] = useState<SimilarGenderFilter>("same");
-  const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [loading, setLoading] = useState(false);
@@ -227,9 +225,6 @@ export function SimilarPlayersModal({
   const [result, setResult] = useState<SimilarPlayersResponse | null>(null);
 
   const reqIdRef = useRef(0);
-  const filterBarRef = useRef<HTMLDivElement | null>(null);
-  const openMenuRef = useRef<OpenFilterMenu>(null);
-  openMenuRef.current = openMenu;
   const onFindSimilarRef = useRef(onFindSimilar);
   onFindSimilarRef.current = onFindSimilar;
   const onCloseRef = useRef(onClose);
@@ -241,32 +236,9 @@ export function SimilarPlayersModal({
     setResult(null);
     setError(null);
     setLoading(false);
-    setOpenMenu(null);
   }, [entity.refKey]);
 
-  // Close open filter dropdown when modal closes
-  useEffect(() => {
-    if (!open) {
-      setOpenMenu(null);
-    }
-  }, [open]);
-
-  // Close open filter dropdown on outside click
-  useEffect(() => {
-    if (!open || openMenu === null) return;
-    const handleMouseDown = (e: MouseEvent) => {
-      if (
-        filterBarRef.current &&
-        !filterBarRef.current.contains(e.target as Node)
-      ) {
-        setOpenMenu(null);
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    return () => document.removeEventListener("mousedown", handleMouseDown);
-  }, [open, openMenu]);
-
-  // Close dropdown first (if open), otherwise close modal on Escape key
+  // Close modal on Escape key (AppSelect captures Escape first when a dropdown is open)
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -274,10 +246,6 @@ export function SimilarPlayersModal({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        if (openMenuRef.current !== null) {
-          setOpenMenu(null);
-          return;
-        }
         onCloseRef.current();
       }
     };
@@ -386,7 +354,6 @@ export function SimilarPlayersModal({
     setMinPa(undefined);
     setContractFilter("all");
     setGenderFilter("same");
-    setOpenMenu(null);
   };
 
   const triggerClass = (filtered: boolean) =>
@@ -394,13 +361,6 @@ export function SimilarPlayersModal({
       filtered
         ? "bg-accent-soft text-accent font-semibold hover:bg-[var(--accent-soft-hover)]"
         : "btn-tonal"
-    }`;
-
-  const optionClass = (selected: boolean) =>
-    `w-full h-8 flex items-center justify-between gap-3 px-2.5 rounded-lg text-[11.5px] text-left transition whitespace-nowrap cursor-pointer ${
-      selected
-        ? "bg-accent-soft text-accent font-semibold"
-        : "ink-primary hover:bg-[var(--bg-row-hover)] font-medium"
     }`;
 
   const coverageParts: string[] = [];
@@ -542,244 +502,87 @@ export function SimilarPlayersModal({
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Left: 3 Tonal Filter Dropdowns + Optional Clear */}
-            <div
-              ref={filterBarRef}
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {/* Age Filter Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === "age"}
-                  onClick={() =>
-                    setOpenMenu((prev) => (prev === "age" ? null : "age"))
-                  }
-                  className={triggerClass(maxAge !== undefined)}
-                >
-                  <span
-                    className={
-                      maxAge !== undefined
-                        ? "opacity-80 font-medium"
-                        : "ink-muted"
-                    }
-                  >
-                    Tuổi:
-                  </span>
-                  <span>{activeAgeLabel}</span>
-                  <ChevronDown
-                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                      openMenu === "age" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openMenu === "age" && (
-                  <div
-                    role="listbox"
-                    aria-label="Lọc theo độ tuổi"
-                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[152px] rounded-xl p-1 space-y-0.5 animate-enter"
-                  >
-                    {AGE_FILTER_OPTIONS.map((opt) => {
-                      const selected = maxAge === opt.value;
-                      return (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => {
-                            setMaxAge(opt.value);
-                            setOpenMenu(null);
-                          }}
-                          className={optionClass(selected)}
-                        >
-                          <span>{opt.label}</span>
-                          {selected && (
-                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+            {/* Left: 4 AppSelect Filter Dropdowns + Optional Clear */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <AppSelect
+                value={maxAge === undefined ? "" : String(maxAge)}
+                onChange={(v) => setMaxAge(v === "" ? undefined : Number(v))}
+                options={AGE_FILTER_OPTIONS.map((opt) => ({
+                  value: opt.value === undefined ? "" : String(opt.value),
+                  label: opt.label,
+                  triggerLabel: (
+                    <span className="inline-flex items-center gap-1">
+                      <span className={maxAge !== undefined ? "opacity-80 font-medium" : "ink-muted"}>
+                        Tuổi:
+                      </span>
+                      <span>{opt.label}</span>
+                    </span>
+                  ),
+                }))}
+                aria-label="Lọc theo độ tuổi"
+                menuWidth={160}
+                className={triggerClass(maxAge !== undefined)}
+              />
 
-              {/* Min PA Filter Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === "pa"}
-                  onClick={() =>
-                    setOpenMenu((prev) => (prev === "pa" ? null : "pa"))
-                  }
-                  className={triggerClass(minPa !== undefined)}
-                >
-                  <span
-                    className={
-                      minPa !== undefined
-                        ? "opacity-80 font-medium"
-                        : "ink-muted"
-                    }
-                  >
-                    PA:
-                  </span>
-                  <span>{activePaLabel}</span>
-                  <ChevronDown
-                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                      openMenu === "pa" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openMenu === "pa" && (
-                  <div
-                    role="listbox"
-                    aria-label="Lọc theo tiềm năng PA"
-                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[152px] rounded-xl p-1 space-y-0.5 animate-enter"
-                  >
-                    {MIN_PA_OPTIONS.map((opt) => {
-                      const selected = minPa === opt.value;
-                      return (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => {
-                            setMinPa(opt.value);
-                            setOpenMenu(null);
-                          }}
-                          className={optionClass(selected)}
-                        >
-                          <span>{opt.label}</span>
-                          {selected && (
-                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <AppSelect
+                value={minPa === undefined ? "" : String(minPa)}
+                onChange={(v) => setMinPa(v === "" ? undefined : Number(v))}
+                options={MIN_PA_OPTIONS.map((opt) => ({
+                  value: opt.value === undefined ? "" : String(opt.value),
+                  label: opt.label,
+                  triggerLabel: (
+                    <span className="inline-flex items-center gap-1">
+                      <span className={minPa !== undefined ? "opacity-80 font-medium" : "ink-muted"}>
+                        PA:
+                      </span>
+                      <span>{opt.label}</span>
+                    </span>
+                  ),
+                }))}
+                aria-label="Lọc theo tiềm năng PA"
+                menuWidth={160}
+                className={triggerClass(minPa !== undefined)}
+              />
 
-              {/* Contract Filter Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === "contract"}
-                  onClick={() =>
-                    setOpenMenu((prev) =>
-                      prev === "contract" ? null : "contract"
-                    )
-                  }
-                  className={triggerClass(contractFilter !== "all")}
-                >
-                  <span
-                    className={
-                      contractFilter !== "all"
-                        ? "opacity-80 font-medium"
-                        : "ink-muted"
-                    }
-                  >
-                    Hợp đồng:
-                  </span>
-                  <span>{activeContractLabel}</span>
-                  <ChevronDown
-                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                      openMenu === "contract" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openMenu === "contract" && (
-                  <div
-                    role="listbox"
-                    aria-label="Lọc theo tình trạng hợp đồng"
-                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[186px] rounded-xl p-1 space-y-0.5 animate-enter"
-                  >
-                    {CONTRACT_OPTIONS.map((opt) => {
-                      const selected = contractFilter === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => {
-                            setContractFilter(opt.value);
-                            setOpenMenu(null);
-                          }}
-                          className={optionClass(selected)}
-                        >
-                          <span>{opt.label}</span>
-                          {selected && (
-                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <AppSelect
+                value={contractFilter}
+                onChange={(v) => setContractFilter(v as ContractFilter)}
+                options={CONTRACT_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                  triggerLabel: (
+                    <span className="inline-flex items-center gap-1">
+                      <span className={contractFilter !== "all" ? "opacity-80 font-medium" : "ink-muted"}>
+                        Hợp đồng:
+                      </span>
+                      <span>{opt.label}</span>
+                    </span>
+                  ),
+                }))}
+                aria-label="Lọc theo tình trạng hợp đồng"
+                menuWidth={192}
+                className={triggerClass(contractFilter !== "all")}
+              />
 
-              {/* Gender Filter Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={openMenu === "gender"}
-                  onClick={() =>
-                    setOpenMenu((prev) => (prev === "gender" ? null : "gender"))
-                  }
-                  className={triggerClass(genderFilter !== "same")}
-                >
-                  <span
-                    className={
-                      genderFilter !== "same"
-                        ? "opacity-80 font-medium"
-                        : "ink-muted"
-                    }
-                  >
-                    Giới tính:
-                  </span>
-                  <span>{activeGenderLabel}</span>
-                  <ChevronDown
-                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                      openMenu === "gender" ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {openMenu === "gender" && (
-                  <div
-                    role="listbox"
-                    aria-label="Lọc theo giới tính bóng đá Nam / Nữ"
-                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[168px] rounded-xl p-1 space-y-0.5 animate-enter"
-                  >
-                    {SIMILAR_GENDER_OPTIONS.map((opt) => {
-                      const selected = genderFilter === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => {
-                            setGenderFilter(opt.value);
-                            setOpenMenu(null);
-                          }}
-                          className={optionClass(selected)}
-                        >
-                          <span>{opt.label}</span>
-                          {selected && (
-                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <AppSelect
+                value={genderFilter}
+                onChange={(v) => setGenderFilter(v as SimilarGenderFilter)}
+                options={SIMILAR_GENDER_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                  triggerLabel: (
+                    <span className="inline-flex items-center gap-1">
+                      <span className={genderFilter !== "same" ? "opacity-80 font-medium" : "ink-muted"}>
+                        Giới tính:
+                      </span>
+                      <span>{opt.label}</span>
+                    </span>
+                  ),
+                }))}
+                aria-label="Lọc theo giới tính bóng đá Nam / Nữ"
+                menuWidth={172}
+                className={triggerClass(genderFilter !== "same")}
+              />
 
               {hasActiveFilter && (
                 <button
@@ -799,7 +602,6 @@ export function SimilarPlayersModal({
               type="button"
               disabled={loading}
               onClick={() => {
-                setOpenMenu(null);
                 setReloadNonce((n) => n + 1);
               }}
               className="btn-tonal inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"

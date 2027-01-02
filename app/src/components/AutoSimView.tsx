@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   Activity,
   AlertTriangle,
@@ -7,7 +6,6 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
-  ChevronDown,
   ClipboardCheck,
   Crown,
   FastForward,
@@ -196,6 +194,8 @@ function resolveAutoPolicyForKind(kind: string, cfg: AutoSimConfig): string {
   }
 }
 
+import { AppSelect } from "./ui/AppSelect";
+
 interface TonalSelectOption {
   value: number;
   label: string;
@@ -216,152 +216,28 @@ const TonalSelect: React.FC<TonalSelectProps> = ({
   placeholder = "Chọn tùy chọn",
   minWidthClass = "min-w-[220px]",
 }) => {
-  const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{
-    top?: number;
-    bottom?: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
-  const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  const selected = useMemo(
-    () => options.find((o) => o.value === value),
-    [options, value]
+  const selectOptions = useMemo(
+    () =>
+      options.map((opt) => ({
+        value: String(opt.value),
+        label: opt.label,
+      })),
+    [options]
   );
 
-  const openMenu = useCallback(() => {
-    const btn = triggerRef.current;
-    if (!btn) return;
-    const host = btn.closest("[data-accent]");
-    setPortalAccent(host?.getAttribute("data-accent") || undefined);
-    const rect = btn.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const menuW = Math.max(rect.width, 240);
-    const left = Math.max(12, Math.min(vw - menuW - 12, rect.right - menuW));
-    const spaceBelow = vh - rect.bottom - 14;
-    const spaceAbove = rect.top - 56;
-    if (spaceBelow >= 200 || spaceBelow >= spaceAbove) {
-      setCoords({
-        top: rect.bottom + 6,
-        left,
-        width: menuW,
-        maxHeight: Math.max(160, Math.min(320, Math.floor(spaceBelow))),
-      });
-    } else {
-      setCoords({
-        bottom: Math.max(12, vh - rect.top + 6),
-        left,
-        width: menuW,
-        maxHeight: Math.max(160, Math.min(320, Math.floor(spaceAbove))),
-      });
-    }
-    setOpen(true);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (triggerRef.current?.contains(t) || menuRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    const onScrollOrResize = (e: Event) => {
-      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
-        return;
-      }
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", onScrollOrResize);
-    window.addEventListener("scroll", onScrollOrResize, true);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("scroll", onScrollOrResize, true);
-    };
-  }, [open]);
-
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? setOpen(false) : openMenu())}
-        className={`h-9 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-between gap-2.5 transition cursor-pointer ${minWidthClass} max-w-full ${
-          open
-            ? "bg-accent-soft text-accent"
-            : "surface-card ink-primary hover:bg-[var(--bg-elevated)]"
-        }`}
-      >
-        <span className="truncate">{selected?.label || placeholder}</span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-            open ? "rotate-180 text-accent" : "ink-muted"
-          }`}
-        />
-      </button>
-
-      {open &&
-        coords &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="listbox"
-            data-accent={portalAccent}
-            style={{
-              position: "fixed",
-              left: coords.left,
-              width: coords.width,
-              top: coords.top,
-              bottom: coords.bottom,
-              maxHeight: coords.maxHeight,
-            }}
-            className="z-[90] surface-modal rounded-2xl p-1.5 overflow-y-auto space-y-0.5 animate-enter select-none"
-          >
-            {options.map((opt) => {
-              const active = opt.value === value;
-              return (
-                <button
-                  key={`${opt.value}-${opt.label}`}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`w-full px-3 py-2 rounded-xl text-[12px] flex items-center justify-between gap-2 text-left transition cursor-pointer ${
-                    active
-                      ? "bg-accent-soft text-accent font-bold"
-                      : "ink-secondary hover:bg-[var(--bg-elevated)] hover:text-[var(--ink-primary)] font-medium"
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {active && <Check className="w-3.5 h-3.5 shrink-0 text-accent" />}
-                </button>
-              );
-            })}
-          </div>,
-          document.body
-        )}
-    </>
+    <AppSelect
+      value={String(value)}
+      onChange={(nextVal) => {
+        const parsed = Number(nextVal);
+        if (Number.isFinite(parsed)) onChange(parsed);
+      }}
+      options={selectOptions}
+      placeholder={placeholder}
+      align="end"
+      menuWidth={240}
+      className={`h-9 px-3 rounded-xl text-[12px] font-semibold surface-card ink-primary hover:bg-[var(--bg-elevated)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${minWidthClass} max-w-full`}
+    />
   );
 };
 

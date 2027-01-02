@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.9`
+# FM27 Studio `v7.4.0`
 
 [![Giấy phép sử dụng cá nhân](https://img.shields.io/badge/license-Personal%20Use%20Only-blue)](LICENSE.vi.md)
 
@@ -6,7 +6,7 @@
 
 Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](LICENSE), bao gồm ngoại lệ theo luật, điều khoản GitHub và quyền của bên thứ ba.
 
-**Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
+**Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** (hỗ trợ chính thức **Windows**, thử nghiệm **macOS & Linux/Proton**).
 
 > **Giao diện 100% tiếng Việt** · **Tốc độ RAM Turbo (< 1 giây)** · **An toàn tuyệt đối cho file save** (có chế độ Chỉ Đọc, Kho lưu giá trị gốc để hoàn tác 1 chạm, và tự khóa ghi khi đổi save).
 
@@ -14,12 +14,35 @@ Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](L
 
 ---
 
-## Hướng dẫn cài đặt nhanh (Chỉ 2 bước — Tự động 100%, không cần chép file!)
+## Chọn đúng bản cài cho máy của bạn (Windows · macOS · Linux)
+
+Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và chọn **đúng 1 file bộ cài** theo hệ điều hành của máy:
+
+| Hệ điều hành / Máy đang dùng | File cần tải | Trạng thái & Ghi chú |
+| :--- | :--- | :--- |
+| **Windows 10 / 11 (64-bit)** *(Khuyên dùng)* | **`FM27.Studio_7.4.0_x64-setup.exe`** | **Ổn định, đầy đủ 100% tính năng** (gồm RAM Turbo, tự cài BepInEx 6, tự cập nhật trong app & tự đồng bộ Bridge DLL). |
+| **Windows 10 / 11 (64-bit — gói MSI)** | `FM27.Studio_7.4.0_x64_en-US.msi` | Tùy chọn cài bằng Windows Installer thay cho file `.exe` ở trên. |
+| **macOS — Chip Apple Silicon (M1 / M2 / M3 / M4)** | `FM27.Studio_7.4.0_aarch64.dmg` | **Thử nghiệm (Experimental).** Bridge chưa được kiểm thử trực tiếp với FM27 trên macOS; bản macOS native **không hỗ trợ RAM Turbo**. |
+| **macOS — Chip Intel (đời cũ)** | `FM27.Studio_7.4.0_x64.dmg` | **Thử nghiệm (Experimental).** Dành cho máy Mac chạy CPU Intel; không hỗ trợ RAM Turbo. |
+| **Linux — Ubuntu / Debian / Linux Mint / Pop!_OS** | `FM27.Studio_7.4.0_amd64.deb` | **Thử nghiệm (Experimental, chạy FM27 qua Proton).** Gói cài `.deb` chuẩn cho các bản phân phối nền Debian/Ubuntu. |
+| **Linux khác & Steam Deck (SteamOS / Arch / Fedora...)** | `FM27.Studio_7.4.0_amd64.AppImage` | **Thử nghiệm (Experimental, chạy FM27 qua Proton).** Chạy trực tiếp không cần cài gói (nhớ cấp quyền `chmod +x`). |
+
+> **Mẹo kiểm tra nhanh loại máy Mac:** Bấm biểu tượng ** (Apple)** ở góc trên cùng bên trái màn hình → **About This Mac / Giới thiệu về máy Mac này**:
+> - Nếu mục **Chip** ghi `Apple M1 / M2 / M3 / M4...` → tải bản **`aarch64.dmg`**.
+> - Nếu mục **Processor / Bộ xử lý** ghi `Intel...` → tải bản **`x64.dmg`**.
+
+> **Các file KHÔNG cần tải thủ công khi cài mới:**
+> - `FM27StudioBridge.dll` — đã **nhúng sẵn trong bộ cài** và tự động đồng bộ vào game (chỉ cần tải rời khi muốn chép thủ công).
+> - `*.app.tar.gz`, `*.sig`, `latest.json` — dùng nội bộ cho tính năng **tự động cập nhật & xác minh chữ ký số** trong ứng dụng.
+
+---
+
+## Hướng dẫn cài đặt nhanh trên Windows (Chỉ 2 bước — Tự động 100%, không cần chép file!)
 
 > **Cần chuẩn bị:** Máy tính **Windows 10 / Windows 11 (64-bit)** đã cài sẵn game **Football Manager 27**.
 
 ### Bước 1: Tải và cài đặt FM27 Studio
-1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.9_x64-setup.exe`**.
+1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.4.0_x64-setup.exe`**.
 2. Nhấp đúp file bộ cài → bấm **Next** cho tới khi cài xong.
    - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn).*
 
@@ -33,7 +56,7 @@ Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](L
    - *(Nếu game cài ở ổ đĩa lạ, bấm **Chọn thư mục FM27** để trỏ tới thư mục chứa `fm.exe`).*
 3. Bấm **Mở game FM27** và **nạp file save** của bạn.
    - *(Lần đầu mở game sau khi mới cài BepInEx 6 có thể mất khoảng 30–60 giây để BepInEx khởi tạo).*
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.9 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.4.0 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
 <details>
 <summary><b>Cài đặt thủ công BepInEx &amp; FM27StudioBridge.dll (nếu không muốn dùng nút tự động)</b></summary>
@@ -141,7 +164,13 @@ Với các bản cũ hơn `v7.3.5`, cập nhật thủ công một lần theo c�
 
 ---
 
-## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.6`)
+## Điểm nổi bật (`v7.3.0` → `v7.4.0`)
+
+- **Chỉnh Áo đấu CLB trực tiếp kèm Preview 2D gốc từ FM27 (`v7.4.0`)**:
+  - Tab **CLB → Áo đấu** mới cho phép chỉnh đủ **6 bộ đồ thi đấu** (*Sân nhà, Sân khách, Áo thứ ba, Thủ môn nhà/khách/thứ ba*) cho bất kỳ CLB nào: **Phong cách / Kiểu áo (1–56)**, **Kiểu mặt sau áo**, **Màu nền / Tiền cảnh / Viền / Số áo** cho Áo, Quần, Tất, Chữ và Biểu tượng.
+  - **Preview 2D chuẩn xác từ texture gốc của FM27**: Giải mã trực tiếp 56 mẫu áo, quần, tất + lớp đổ bóng từ bộ cài FM27, tô màu đúng 3 kênh RGB (`Red/Green/Blue`) và **ghim cố định bên trái (sticky)** để luôn nhìn thấy thay đổi theo thời gian thực ngay cả khi cuộn xuống chỉnh Quần, Tất, Chữ hay Biểu tượng.
+  - **Mở khóa & Bật lại áo đấu bản quyền 1 chạm ngay tại chỗ**: Tự nhận biết trạng thái áo bản quyền của từng CLB trong FM27, cho phép tắt để dùng màu tùy chỉnh áp dụng vào trận 3D và bật lại mẫu chính thức bất kỳ lúc nào.
+  - **Đồng bộ giao diện dropdown `AppSelect` toàn ứng dụng**: Loại bỏ toàn bộ `<select>` thô của trình duyệt và các hộp xổ cũ (Trình sửa, Áo đấu, Auto-Sim, Similar Players, Săn Hàng Hời, Release Clause).
 
 - **Tự cài BepInEx 6 & Tự cập nhật đồng bộ App + Bridge DLL 1 chạm (`v7.3.6`)**:
   - Người dùng mới chỉ cần cài FM27 Studio rồi bấm **Cài BepInEx 6 & Bridge** — app tự tải gói `BepInEx 6.0.0-be.791` chính thức, xác minh SHA-256, chống zip-slip, giải nén vào game và cài luôn `FM27StudioBridge.dll`.
@@ -175,18 +204,18 @@ Với các bản cũ hơn `v7.3.5`, cập nhật thủ công một lần theo c�
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.9)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.4.0)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,
 │   │                            # LiveMatch, RosterAndStatus, HttpServer, Image...
-│   ├── tests/BridgeTests.cs     # 2,375 C# unit & regression tests (/warn:4 /warnaserror+)
+│   ├── tests/BridgeTests.cs     # 2,389 C# unit & regression tests (/warn:4 /warnaserror+)
 │   ├── build.ps1                # Compile & optional atomic -Deploy
 │   └── test.ps1                 # Compile & run BridgeTests in isolation
 ├── app/                         # Tauri v2 (Rust) + React 19 + TypeScript + Tailwind CSS v4
-│   ├── src/                     # Code-split views, hooks, analytics & 808 Vitest tests (69 suites)
+│   ├── src/                     # Code-split views, hooks, analytics & 837 Vitest tests (73 suites)
 │   └── src-tauri/               # Rust HTTP/1.1 Keep-Alive pool, UnityFS BC7/Crunch image decoder (fmimg://),
-│                                # BepInEx 6 & Bridge DLL auto-sync, Single Instance guard & 52 Rust unit tests
+│                                # BepInEx 6 & Bridge DLL auto-sync, Single Instance guard & 58 Rust unit tests
 ├── font-switcher/               # Optional BepInEx 6 In-Game Font & UI Customizer (v3.2.0)
 ├── scripts/
 │   ├── check-versions.ps1       # Verifies SemVer sync across 6 declarations
@@ -201,9 +230,9 @@ fm27-studio/
 - **.NET 6.0+ / 8.0 Runtime** (để chạy `BridgeTests`)
 - Bộ cài **Football Manager 27** đã cài BepInEx 6 (có `dotnet\`, `BepInEx\core\`, `BepInEx\interop\`).
 
-### Lệnh kiểm thử & đóng gói (Tổng cộng `3,235` bài test tự động)
+### Lệnh kiểm thử & đóng gói (Tổng cộng `3,284` bài test tự động)
 ```powershell
-# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,375 Bridge C# + 808 Vitest + 52 Rust)
+# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,389 Bridge C# + 837 Vitest + 58 Rust)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 # 2. Kiểm định + đóng gói bộ cài Windows NSIS (.exe)

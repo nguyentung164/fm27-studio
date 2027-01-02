@@ -1201,6 +1201,11 @@ export function enrichField(
     path: f.path,
     name: f.name,
     isReadOnly: Boolean(f.isReadOnly),
+    ...(f.isKitColor === true ? { isKitColor: true } : {}),
+    ...(f.isKitField === true ? { isKitField: true } : {}),
+    ...(typeof f.fieldType === "number" && Number.isFinite(f.fieldType)
+      ? { fieldType: f.fieldType }
+      : {}),
     ...(f.isOptional !== undefined ? { isOptional: Boolean(f.isOptional) } : {}),
     ...(f.isOptionalFieldTicked !== undefined
       ? { isOptionalFieldTicked: Boolean(f.isOptionalFieldTicked) }
@@ -1625,6 +1630,7 @@ export function classifyEditorTab(
   const normName = normalizeSearch(f.name);
 
   if (kind === "club") {
+    if (f.isKitColor || f.isKitField) return "club_kits";
     if (
       /(tai chinh|financ|ngan sach|budget|so du|balance|khoan no|debt|tai tro|sponsor)/i.test(
         normPath

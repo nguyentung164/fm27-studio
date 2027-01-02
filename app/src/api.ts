@@ -1,4 +1,5 @@
 import type {
+  ActionInspectResponse,
   ActionLogEntry,
   ActionResponse,
   PartnershipItem,
@@ -2496,6 +2497,25 @@ export const bridgeApi = {
       body.choiceIndex = Math.trunc(options.choiceIndex);
     }
     return fetchJson<ActionResponse>("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(body)),
+    });
+  },
+
+  inspectAction: async (
+    action: string,
+    target: string,
+    refKey?: string
+  ): Promise<ActionInspectResponse> => {
+    const body: Record<string, unknown> = {
+      action,
+      target,
+      refKey: refKey ?? "",
+      canonical: true,
+      inspect: true,
+    };
+    return fetchJson<ActionInspectResponse>("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(withExpectedSaveGuid(body)),

@@ -86,6 +86,27 @@ function getAssetBaseUrl(): string {
   return LOCAL_ASSET_BASE_URL;
 }
 
+export function getKitTemplateImageUrl(
+  part: "shirt" | "shorts" | "socks",
+  styleId: number,
+  effect = false
+): string {
+  const base = getAssetBaseUrl();
+  const kind =
+    part === "shirt"
+      ? "kit_tpl_shirt"
+      : part === "shorts"
+      ? "kit_tpl_shorts"
+      : "kit_tpl_socks";
+  const safeId = Number.isFinite(styleId) ? Math.max(0, Math.trunc(styleId)) : 1;
+  const params = new URLSearchParams();
+  params.set("kind", kind);
+  params.set("uid", String(safeId));
+  if (effect) params.set("name", "effect");
+  if (assetGeneration > 0) params.set("v", String(assetGeneration));
+  return `${base}/api/image?${params.toString()}`;
+}
+
 export function getBridgeBaseUrl(): string {
   return BRIDGE_BASE_URL;
 }

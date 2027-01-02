@@ -376,6 +376,34 @@ export interface ActionResponse {
   error?: string;
 }
 
+export interface ActionInspectFieldValue {
+  type?: string;
+  str?: string;
+  num?: number;
+}
+
+export interface ActionInspectItem {
+  text?: ActionInspectFieldValue;
+  tick?: ActionInspectFieldValue;
+  hint?: ActionInspectFieldValue;
+  even?: ActionInspectFieldValue;
+  "726j"?: ActionInspectFieldValue;
+  acdt?: {
+    tick?: ActionInspectFieldValue;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface ActionInspectResponse {
+  ok: boolean;
+  inspect?: boolean;
+  action?: string;
+  items?: ActionInspectItem[];
+  code?: string;
+  error?: string;
+}
+
 export interface ViewedEntity {
   found: boolean;
   kind?: "club" | "player" | "staff" | "competition" | "nation" | "national_team";
@@ -450,6 +478,9 @@ export interface FieldItem {
   value: string;
   displayValue: string;
   isReadOnly: boolean;
+  isKitColor?: boolean;
+  isKitField?: boolean;
+  fieldType?: number;
   isOptional?: boolean;
   isOptionalFieldTicked?: boolean;
   dbTableType?: number;

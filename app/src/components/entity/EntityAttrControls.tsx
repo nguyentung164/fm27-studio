@@ -39,6 +39,8 @@ export interface EntityFieldRenderContext {
   entity: EntityResponse;
   dark: boolean;
   connected: boolean;
+  readOnlyMode: boolean;
+  kitColorsLockedByLicense?: boolean;
   currencySymbol: string;
   wagePeriod: WagePeriod;
   heightUnit: HeightUnit;

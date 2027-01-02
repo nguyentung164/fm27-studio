@@ -1,6 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { computeRadarAxes, enrichEntity, estimateAttributeLoad } from "../fieldMeta";
+import {
+  classifyEditorTab,
+  computeRadarAxes,
+  enrichEntity,
+  estimateAttributeLoad,
+} from "../fieldMeta";
 import { findRoleProfileForHeroLabel } from "../roleAttributes";
+
+it("routes marked kit colours separately from the club's general colours", () => {
+  const { fields } = enrichEntity({
+    kind: "club",
+    refKey: "c_10",
+    uid: 10,
+    name: "Test Club",
+    fields: [
+      {
+        id: "kit_color",
+        group: "Sections",
+        path: "Bộ đồ thi đấu và màu sắc > Sân nhà",
+        name: "Màu chính",
+        kind: "color",
+        value: "RGBA(255, 0, 0, 255)",
+        displayValue: "",
+        isReadOnly: true,
+        isKitColor: true,
+      },
+      {
+        id: "club_color",
+        group: "Sections",
+        path: "Chi tiết",
+        name: "Màu chính",
+        kind: "color",
+        value: "#0000FF",
+        displayValue: "",
+        isReadOnly: false,
+      },
+    ],
+  });
+
+  expect(fields[0]).toMatchObject({
+    isKitColor: true,
+    isReadOnly: true,
+    value: "#FF0000",
+    semanticType: "color",
+  });
+  expect(fields[1].isKitColor).toBeUndefined();
+  expect(fields.map((field) => classifyEditorTab(field, "club", false))).toEqual([
+    "club_kits",
+    "details",
+  ]);
+});
 
 describe("club facility radar", () => {
   it.each([

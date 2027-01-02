@@ -84,6 +84,7 @@ import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
+import appLogo from "./assets/logo.png";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppUpdateNotice, BridgeSyncNotice } from "./components/AppUpdateNotice";
 import { AppUpdateDialog } from "./components/AppUpdateDialog";
@@ -10609,30 +10610,53 @@ export default function App() {
         {/* Sidebar Brand Header (NO fake traffic lights; macOS gets native 74px gutter) */}
         <div
           data-tauri-drag-region
-          className={`h-10 flex items-center justify-between shrink-0 ${
-            isMac ? "pl-[74px] pr-3" : "px-3"
+          className={`h-10 flex items-center shrink-0 ${
+            sidebarCollapsed
+              ? isMac
+                ? "pl-[70px] pr-2 justify-end"
+                : "px-0 justify-center"
+              : isMac
+              ? "pl-[74px] pr-3 justify-between"
+              : "px-3 justify-between"
           }`}
         >
-          <div className="flex items-center gap-2 pointer-events-none whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[4px] bg-accent shrink-0" />
-            <span
-              className={`text-[13px] font-bold tracking-tight ink-primary transition-opacity duration-200 ${
-                sidebarCollapsed ? "opacity-0" : "opacity-100"
-              }`}
-            >
-              FM27 <span className="text-accent">Studio</span>
-            </span>
-          </div>
-          {!sidebarCollapsed && <span
-            title={
-              status?.version
-                ? `FM27 Studio v${APP_VERSION} · Bridge v${status.version}`
-                : `FM27 Studio v${APP_VERSION}`
-            }
-            className="px-1.5 py-0.5 rounded-md surface-well text-[10px] font-mono-code font-semibold ink-secondary tabular-nums select-none"
+          <div
+            data-tauri-drag-region
+            {...(sidebarCollapsed
+              ? navTipHandlers(
+                  status?.version
+                    ? `FM27 Studio v${APP_VERSION} · Bridge v${status.version}`
+                    : `FM27 Studio v${APP_VERSION}`
+                )
+              : {})}
+            className="flex items-center gap-2 whitespace-nowrap min-w-0"
           >
-            v{APP_VERSION}
-          </span>}
+            <img
+              src={appLogo}
+              alt="FM27 Studio"
+              draggable={false}
+              className={`${
+                sidebarCollapsed ? "w-7 h-7 rounded-[7px]" : "w-6 h-6 rounded-[6px]"
+              } shrink-0 object-contain pointer-events-none select-none shadow-[0_2px_8px_rgba(34,211,107,0.22)] transition-all duration-200`}
+            />
+            {!sidebarCollapsed && (
+              <span className="text-[13px] font-bold tracking-tight ink-primary pointer-events-none truncate">
+                FM27 <span className="text-accent">Studio</span>
+              </span>
+            )}
+          </div>
+          {!sidebarCollapsed && (
+            <span
+              title={
+                status?.version
+                  ? `FM27 Studio v${APP_VERSION} · Bridge v${status.version}`
+                  : `FM27 Studio v${APP_VERSION}`
+              }
+              className="px-1.5 py-0.5 rounded-md surface-well text-[10px] font-mono-code font-semibold ink-secondary tabular-nums select-none shrink-0"
+            >
+              v{APP_VERSION}
+            </span>
+          )}
         </div>
 
         {/* Spotlight Trigger */}
@@ -10856,38 +10880,50 @@ export default function App() {
         {/* Unified Slim 40px Titlebar (Tonal + Native Windows Controls on Win/Linux) */}
         <header
           data-tauri-drag-region
-          className="h-10 pl-4 pr-0 flex items-center justify-between gap-2 shrink-0"
+          className="h-10 pl-3 pr-0 flex items-center justify-between gap-2 shrink-0"
         >
-          {/* Sidebar toggle + Left Breadcrumb (pointer-events-none so dragging works seamlessly everywhere) */}
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            title={sidebarCollapsed ? "Mở thanh bên (Ctrl+B)" : "Thu gọn thanh bên (Ctrl+B)"}
-            aria-label={sidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên"}
-            className="btn-ghost -ml-2 p-1 rounded-lg cursor-pointer shrink-0"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" />
-            )}
-          </button>
-          <div
-            data-tauri-drag-region
-            className="flex items-center gap-1.5 min-w-0 shrink pointer-events-none"
-          >
-            <span className="text-[12.5px] font-semibold ink-primary pointer-events-none truncate">
-              {allNav.find((n) => n.id === tab)?.label}
-            </span>
-            {entity &&
-              (tab === "editor" || tab === "club" || tab === "manager") && (
-                <>
-                  <ChevronRight className="w-3.5 h-3.5 ink-muted shrink-0 pointer-events-none" />
-                  <span className="text-[12.5px] font-medium ink-secondary truncate max-w-[180px] xl:max-w-[240px] pointer-events-none">
-                    {entity.name}
-                  </span>
-                </>
+          {/* Sidebar toggle + Header Brand Logo + Left Breadcrumb */}
+          <div className="flex items-center gap-2 min-w-0 shrink">
+            <button
+              type="button"
+              data-tauri-drag-region="false"
+              onClick={toggleSidebar}
+              title={sidebarCollapsed ? "Mở thanh bên (Ctrl+B)" : "Thu gọn thanh bên (Ctrl+B)"}
+              aria-label={sidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên"}
+              className="btn-ghost p-1 rounded-lg cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
               )}
+            </button>
+            <div
+              data-tauri-drag-region
+              className="flex items-center gap-2 min-w-0 shrink pointer-events-none"
+            >
+              <img
+                src={appLogo}
+                alt="FM27 Studio"
+                draggable={false}
+                className="w-5 h-5 rounded-[5px] shrink-0 object-contain select-none shadow-[0_1px_5px_rgba(34,211,107,0.2)]"
+              />
+              <span className="h-3.5 w-px bg-[var(--border-subtle,rgba(127,127,127,0.22))] shrink-0" />
+              <div className="flex items-center gap-1.5 min-w-0 shrink">
+                <span className="text-[12.5px] font-semibold ink-primary pointer-events-none truncate">
+                  {allNav.find((n) => n.id === tab)?.label}
+                </span>
+                {entity &&
+                  (tab === "editor" || tab === "club" || tab === "manager") && (
+                    <>
+                      <ChevronRight className="w-3.5 h-3.5 ink-muted shrink-0 pointer-events-none" />
+                      <span className="text-[12.5px] font-medium ink-secondary truncate max-w-[180px] xl:max-w-[240px] pointer-events-none">
+                        {entity.name}
+                      </span>
+                    </>
+                  )}
+              </div>
+            </div>
           </div>
 
           {/* Center Inline Quick Search (Instant Squad Switch + Live FM27 Global Search) */}

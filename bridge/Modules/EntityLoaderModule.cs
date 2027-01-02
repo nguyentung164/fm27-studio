@@ -16,6 +16,7 @@ namespace FM27StudioBridge
 {
     internal sealed partial class BridgeController
     {
+        private const int MaxEntitySectionDepth = 4;
         // ==================== /api/entity (Atomic Session + Minimal Pinning) ====================
         private void HandleLoadEntity(string target, string refKey, string sectionFilter, Func<bool> isCallerCancelled, Action<string> onDone, bool keepTeam = false)
         {
@@ -463,7 +464,7 @@ namespace FM27StudioBridge
                                                         work.groupName,
                                                         "",
                                                         0,
-                                                        4,
+                                                        MaxEntitySectionDepth,
                                                         new HashSet<string>(StringComparer.Ordinal),
                                                         allRecords,
                                                         allTables,
@@ -521,7 +522,9 @@ namespace FM27StudioBridge
             Func<bool> isAborted,
             Action onDone,
             SectionTreeHop[] parentHops = null,
-            string hopListProp = null)
+            string hopListProp = null,
+            bool inClubKits = false,
+            bool kitReadOnly = false)
         {
             if (sections == null || sections.Count == 0 || session.IsDisposed || isAborted())
             {
@@ -553,6 +556,9 @@ namespace FM27StudioBridge
                 if (Interlocked.Decrement(ref rem) == 0) onDone();
             };
 
+            bool isKitRow = inClubKits && curHopProp == "Rows";
+            var sectionProps = new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type", "DatabaseTableType", "IsReadOnly" };
+            if (isKitRow) sectionProps.Add("RowName");
             for (int i = 0; i < sectionsToWalk.Count; i++)
             {
                 var secRef = sectionsToWalk[i].secRef;
@@ -567,7 +573,7 @@ namespace FM27StudioBridge
                 {
                     // [v5.1.0] Pin section structural properties in session.Scope so FM27's C++ reactive tree
                     // does not reset child EditorFieldReference leaves before BindLeafField reads/writes them!
-                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type", "DatabaseTableType", "IsReadOnly" }, 450, true, (vals, _) =>
+                    BindObjProps(secRef, sectionProps, 450, true, (vals, _) =>
                     {
                         bool sectionDelegated = false;
                         try
@@ -577,21 +583,34 @@ namespace FM27StudioBridge
                             int? secEditorMode = TvToEditorMode(vals.GetValueOrDefault("EditorSection"));
                             var secTypeTv = vals.GetValueOrDefault("Type");
                             int? secFieldType = KitTableExclusionHelper.ParseFieldType(TvToLong(secTypeTv), TvToStr(secTypeTv));
-                            if (KitTableExclusionHelper.IsExcludedKitField(secFieldType, secEditorMode))
+                            bool isClubKit = inClubKits
+                                || (session.Category == EntityCategory.Club && secEditorMode == KitTableExclusionHelper.EditorModeKitEditor);
+                            if (!isClubKit && KitTableExclusionHelper.IsExcludedKitField(secFieldType, secEditorMode))
                                 return;
 
-                            string secName = TvToStr(vals.GetValueOrDefault("Name"));
+                            string secName = isKitRow ? ReadKitRowName(vals) : TvToStr(vals.GetValueOrDefault("Name"));
+                            bool sectionReadOnly = TvToBool(vals.GetValueOrDefault("IsReadOnly"));
+                            bool kitIsReadOnly = isClubKit && (kitReadOnly || sectionReadOnly);
+                            if (isClubKit) curHops[parentLen].KitNodeName = secName;
+                            if (isKitRow)
+                            {
+                                string rowNumber = MiniJson.Num(rawSecIdx + 1);
+                                secName = string.IsNullOrEmpty(secName) ? $"#{rowNumber}" : $"{secName} ({rowNumber})";
+                            }
                             string curPath = string.IsNullOrEmpty(pathPrefix) ? secName : (string.IsNullOrEmpty(secName) ? pathPrefix : $"{pathPrefix} > {secName}");
 
-                            // If this section node itself is an editable IGE list table (Type == 2), register as TableRecord!
                             if (secFieldType == KitTableExclusionHelper.FieldTypeList)
                             {
-                                if (tablesBag != null && KitTableExclusionHelper.IsEditableTableField(secFieldType, secEditorMode, pathPrefix, secName))
+                                if (isClubKit && depth < maxDepth)
+                                {
+                                    WalkClubKitRows(secRef, editorRef, ownerRef, session, groupName, curPath, depth, maxDepth, ancestorSectionIds, bag, isAborted, sectionDone, curHops, kitIsReadOnly);
+                                    sectionDelegated = true;
+                                }
+                                else if (!isClubKit && tablesBag != null && KitTableExclusionHelper.IsEditableTableField(secFieldType, secEditorMode, pathPrefix, secName))
                                 {
                                     int secDbtt = TvToDbTableType(vals.GetValueOrDefault("DatabaseTableType"));
-                                    bool secRo = TvToBool(vals.GetValueOrDefault("IsReadOnly"));
                                     sectionDelegated = true;
-                                    CollectTableSummary(secRef, editorRef, ownerRef, session, groupName, curPath, secName, spid, secDbtt, secRo, tablesBag, isAborted, sectionDone);
+                                    CollectTableSummary(secRef, editorRef, ownerRef, session, groupName, curPath, secName, spid, secDbtt, sectionReadOnly, tablesBag, isAborted, sectionDone);
                                 }
                                 return;
                             }
@@ -638,7 +657,7 @@ namespace FM27StudioBridge
                                     int rawLeafIdx = leavesToBind[j].rawLeafIdx;
                                     try
                                     {
-                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, secEditorMode, bag, tablesBag, isAborted, leafDone, null, curHops, rawLeafIdx);
+                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, secEditorMode, bag, tablesBag, isAborted, leafDone, null, curHops, rawLeafIdx, isClubKit, kitIsReadOnly);
                                     }
                                     catch (Exception ex)
                                     {
@@ -654,7 +673,7 @@ namespace FM27StudioBridge
                                 if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
                                 try
                                 {
-                                    WalkSectionsCollect(subSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "Sections");
+                                    WalkSectionsCollect(subSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "Sections", isClubKit, kitIsReadOnly);
                                 }
                                 catch (Exception ex)
                                 {
@@ -669,7 +688,7 @@ namespace FM27StudioBridge
                                 if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
                                 try
                                 {
-                                    WalkSectionsCollect(segSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "SegmentedSections");
+                                    WalkSectionsCollect(segSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "SegmentedSections", isClubKit, kitIsReadOnly);
                                 }
                                 catch (Exception ex)
                                 {
@@ -781,6 +800,46 @@ namespace FM27StudioBridge
             rec.DisplayValue = !string.IsNullOrEmpty(refDv) ? refDv : rec.Value;
         }
 
+        private static string ReadKitRowName(Dictionary<string, TypedValue> row)
+        {
+            string name = TvToStr(row.GetValueOrDefault("RowName"));
+            return string.IsNullOrEmpty(name) ? TvToStr(row.GetValueOrDefault("Name")) : name;
+        }
+
+        private void WalkClubKitRows(
+            EditorFieldReference listRef,
+            EditorReference editorRef,
+            InteropReference ownerRef,
+            EntitySession session,
+            string groupName,
+            string path,
+            int depth,
+            int maxDepth,
+            HashSet<string> ancestors,
+            ConcurrentBag<FieldRecord> bag,
+            Func<bool> isAborted,
+            Action onDone,
+            SectionTreeHop[] listHops,
+            bool readOnly)
+        {
+            BindObjProps(listRef, new List<string> { "Rows" }, 450, true, (result, _) =>
+            {
+                try
+                {
+                    var rows = ExtractRefList(result.GetValueOrDefault("Rows"));
+                    var rowAncestors = new HashSet<string>(ancestors, StringComparer.Ordinal);
+                    string listPid = SafePersistentId(listRef);
+                    if (!string.IsNullOrEmpty(listPid)) rowAncestors.Add(listPid);
+                    WalkSectionsCollect(rows, editorRef, ownerRef, session, groupName, path, depth + 1, maxDepth, rowAncestors, bag, null, isAborted, onDone, listHops, "Rows", true, readOnly);
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog($"WalkClubKitRows error ({path}): {ex.Message}");
+                    onDone();
+                }
+            }, session.Scope, SectionsSettleDebounceMs);
+        }
+
         // [H-4 + C-1 + H-2 + v4.0.1 Lazy DisplayString & TargetScope] Minimal-pinning leaf binder
         private void BindLeafField(
             EditorFieldReference fRef,
@@ -797,7 +856,9 @@ namespace FM27StudioBridge
             Action onDone,
             BindingScope targetScope = null,
             SectionTreeHop[] treeHops = null,
-            int leafIndex = -1)
+            int leafIndex = -1,
+            bool inClubKits = false,
+            bool kitReadOnly = false)
         {
             BindingScope effectiveScope = targetScope ?? session?.Scope;
             if (fRef == null || session == null || session.IsDisposed || effectiveScope == null || effectiveScope.IsDisposed || isAborted() || !EnsureSubsystems(out _))
@@ -910,12 +971,28 @@ namespace FM27StudioBridge
                 }
 
                 string fName = TvToStr(nameTv);
-                bool isRo = TvToBool(roTv);
+                bool isRo = TvToBool(roTv) || kitReadOnly;
                 int? fieldType = KitTableExclusionHelper.ParseFieldType(TvToLong(typeTv), TvToStr(typeTv));
                 int dbTableType = TvToDbTableType(dbttTv);
 
-                // Skip Kit Editor fields explicitly (leave normal Club primary/secondary Color32 Type==16 untouched!)
-                if (KitTableExclusionHelper.IsExcludedKitField(fieldType, parentEditorSection))
+                if (inClubKits && fieldType == KitTableExclusionHelper.FieldTypeList)
+                {
+                    cleanupRootAndProp();
+                    if (treeHops == null || treeHops.Length >= MaxEntitySectionDepth)
+                    {
+                        completeLeaf();
+                        return;
+                    }
+                    var listHops = new SectionTreeHop[treeHops.Length + 1];
+                    Array.Copy(treeHops, listHops, treeHops.Length);
+                    listHops[treeHops.Length] = new SectionTreeHop { ListProp = "Fields", Index = leafIndex, KitNodeName = fName };
+                    string listPath = string.IsNullOrEmpty(fName) ? curPath : $"{curPath} > {fName}";
+                    WalkClubKitRows(fRef, editorRef, ownerRef, session, groupName, listPath, treeHops.Length, MaxEntitySectionDepth, new HashSet<string>(StringComparer.Ordinal), bag, isAborted, completeLeaf, listHops, isRo);
+                    return;
+                }
+
+                if (inClubKits ? !KitTableExclusionHelper.IsIncludedClubKitFieldType(fieldType)
+                    : KitTableExclusionHelper.IsExcludedKitField(fieldType, parentEditorSection))
                 {
                     cleanupRootAndProp();
                     completeLeaf();
@@ -949,6 +1026,8 @@ namespace FM27StudioBridge
                     TreeHops = treeHops,
                     LeafIndex = leafIndex,
                     IsTableCell = targetScope != null,
+                    IsKitColor = inClubKits && fieldType == KitTableExclusionHelper.FieldTypeColor,
+                    IsKitField = inClubKits,
                     FieldType = fieldType ?? -1,
                     DbTableType = dbTableType,
                     IsReadOnly = isRo,
@@ -1022,6 +1101,26 @@ namespace FM27StudioBridge
                 if (!isDynRef)
                 {
                     ClassifyLeafTypedValue(rec, pv, false, null);
+                    if (rec.IsKitColor && (rec.Kind != "color" || string.IsNullOrEmpty(rec.Name)))
+                    {
+                        cleanupRootAndProp();
+                        completeLeaf();
+                        return;
+                    }
+                    if (rec.IsKitField && !rec.IsKitColor)
+                    {
+                        if (rec.FieldType == KitTableExclusionHelper.FieldTypeKitStyle)
+                        {
+                            string pvDt = pv?.DataType?.Name ?? "null";
+                            Plugin.WriteLog($"KitStyle leaf ({rec.PathLabel} | {rec.Name}): kind={rec.Kind}, pvType={pvDt}, val='{rec.Value}', disp='{rec.DisplayValue}', ro={rec.IsReadOnly}");
+                        }
+                        if (string.IsNullOrEmpty(rec.Name) || rec.Kind == "null" || rec.Kind == "ref")
+                        {
+                            cleanupRootAndProp();
+                            completeLeaf();
+                            return;
+                        }
+                    }
 
                     if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "null" || rec.Kind == "ref"
                         || fieldType == KitTableExclusionHelper.FieldTypeDbRecord
@@ -1107,6 +1206,15 @@ namespace FM27StudioBridge
                 {
                     ClassifyLeafTypedValue(rec, directPv, true, directDv);
                     cleanupRootAndProp();
+                    if (rec.IsKitField)
+                    {
+                        if (rec.FieldType == KitTableExclusionHelper.FieldTypeKitStyle)
+                        {
+                            Plugin.WriteLog($"KitStyle dyn-fallback ({rec.PathLabel} | {rec.Name}): kind={rec.Kind}, val='{rec.Value}', disp='{rec.DisplayValue}', hasPv={hasPvKey}, hasDv={hasDvKey}");
+                        }
+                        completeLeaf();
+                        return;
+                    }
                     if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "ref" || rec.Kind == "null"))
                     {
                         finalizeDbRecord(rec.DisplayValue, isDbRecordField);
@@ -1184,6 +1292,25 @@ namespace FM27StudioBridge
                     }
 
                     ClassifyLeafTypedValue(rec, finalPv, true, finalDv);
+                    if (rec.IsKitColor && (rec.Kind != "color" || string.IsNullOrEmpty(rec.Name)))
+                    {
+                        unbindAll();
+                        completeLeaf();
+                        return;
+                    }
+                    if (rec.IsKitField && !rec.IsKitColor)
+                    {
+                        if (rec.FieldType == KitTableExclusionHelper.FieldTypeKitStyle)
+                        {
+                            Plugin.WriteLog($"KitStyle dyn ({rec.PathLabel} | {rec.Name}): kind={rec.Kind}, val='{rec.Value}', disp='{rec.DisplayValue}', ro={rec.IsReadOnly}");
+                        }
+                        if (string.IsNullOrEmpty(rec.Name) || rec.Kind == "null" || rec.Kind == "ref")
+                        {
+                            unbindAll();
+                            completeLeaf();
+                            return;
+                        }
+                    }
                     if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "ref" || rec.Kind == "null"))
                     {
                         unbindAll();
@@ -1545,6 +1672,8 @@ namespace FM27StudioBridge
             sb.Append($"\"path\":{MiniJson.Esc(r.PathLabel)},");
             sb.Append($"\"name\":{MiniJson.Esc(r.Name)},");
             sb.Append($"\"kind\":{MiniJson.Esc(r.Kind)},");
+            if (r.IsKitColor) sb.Append("\"isKitColor\":true,");
+            if (r.IsKitField) sb.Append($"\"isKitField\":true,\"fieldType\":{MiniJson.Num(r.FieldType)},");
             if (r.Kind == "dbrecord" && r.DbTableType >= 0 && r.DbTableType != KitTableExclusionHelper.DbTableTypeCount)
             {
                 sb.Append($"\"dbTableType\":{MiniJson.Num(r.DbTableType)},");

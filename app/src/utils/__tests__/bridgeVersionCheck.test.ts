@@ -143,15 +143,17 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     });
 
     it("returns 'ahead' when live Bridge version is newer than expected version", () => {
+      const [major, minor] = parseSemver(EXPECTED_BRIDGE_VERSION)!;
+      const aheadVersion = `${major}.${minor + 1}.0`;
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.4.0",
+        bridgeVersion: aheadVersion,
         capabilities: [...REQUIRED_V710_CAPABILITIES],
       });
 
       expect(res.status).toBe("ahead");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.4.0");
+      expect(res.bridgeVersion).toBe(aheadVersion);
       expect(res.missingCapabilities).toEqual([]);
     });
 

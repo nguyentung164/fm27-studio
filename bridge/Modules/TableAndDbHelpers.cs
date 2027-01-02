@@ -62,6 +62,20 @@ namespace FM27StudioBridge
             return false;
         }
 
+        public static bool IsIncludedClubKitFieldType(int? fieldType)
+        {
+            if (!fieldType.HasValue) return false;
+            int ft = fieldType.Value;
+            if (ft == FieldTypeList
+                || ft == FieldTypeColoursExample
+                || ft == FieldTypeDbRecord
+                || ft == FieldTypeRecord
+                || ft == FieldTypeDbRecordList
+                || ft == FieldTypeDbTable)
+                return false;
+            return true;
+        }
+
         private static bool ContainsWholeWordToken(string text, string[] tokens)
         {
             if (string.IsNullOrWhiteSpace(text)) return false;

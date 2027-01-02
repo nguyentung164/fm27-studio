@@ -6,6 +6,7 @@ import {
   Loader2,
   Lock,
   Search,
+  Shirt,
   Snowflake,
   Sparkles,
   Table2,
@@ -118,10 +119,15 @@ import { SeasonStatsPanel } from "./SeasonStatsPanel";
 import { SimilarPlayersModal } from "./SimilarPlayersModal";
 import { PercentileProfileCard } from "./charts/PercentileProfileCard";
 import { ClonePlayerModal } from "./entity/ClonePlayerModal";
+import { ClubKitsPanel, LicensedKitsBanner } from "./entity/ClubKitsPanel";
 import {
   EntityHiddenAttrMatrixStage,
   EntityThreeColumnAttrStage,
 } from "./entity/EntityAttributeMatrices";
+import {
+  parseLicensedKitsInspectResponse,
+  type LicensedKitsInspectState,
+} from "../utils/clubKits";
 import type { EntityFieldRenderContext } from "./entity/EntityAttrControls";
 import { EntityExtendedActionsMenu } from "./entity/EntityExtendedActionsMenu";
 import { renderCompactFieldPanels } from "./entity/EntityGeneralFieldRows";
@@ -428,6 +434,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const tableCount = entity?.tables?.length ?? 0;
   const hasTables = tableCount > 0;
+  const hasKitColors = Boolean(
+    isClub && entity?.fields.some((f) => f.isKitColor || f.isKitField)
+  );
   const hasStatsTab = Boolean(isPlayer && onLoadPersonStats);
   const hasPlayerStaffTab = Boolean(
     isPlayer &&
@@ -462,6 +471,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           label: "Đội bóng",
           title: "Các đội hình CLB (Đội 1, U21, U19, Nữ) & Thao tác nhanh",
         },
+        ...(hasKitColors
+          ? [
+              {
+                id: "club_kits",
+                key: "club_kits",
+                label: "Áo đấu",
+                title: "Màu áo thi đấu",
+              },
+            ]
+          : []),
         {
           id: "facilities",
           key: "facilities",
@@ -623,6 +642,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     isPlayer,
     isGk,
     hasTables,
+    hasKitColors,
     hasStatsTab,
     hasPlayerStaffTab,
   ]);
@@ -660,6 +680,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [nationRamError, setNationRamError] = useState<string | null>(null);
   const [savingNationRam, setSavingNationRam] = useState(false);
   const nationRamLoadedRefKeyRef = useRef<string | null>(null);
+  const [licensedKitsState, setLicensedKitsState] =
+    useState<LicensedKitsInspectState>({ status: "idle" });
+  const [togglingLicensedKits, setTogglingLicensedKits] = useState(false);
+  const [licensedKitsToggleError, setLicensedKitsToggleError] = useState<
+    string | null
+  >(null);
+  const licensedKitsLoadedRefKeyRef = useRef<string | null>(null);
+  const licensedKitsReqSeqRef = useRef(0);
   const [quickContractBusy, setQuickContractBusy] = useState<
     "move_my_club" | "release_free" | null
   >(null);
@@ -785,7 +813,224 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setNationRamValues(null);
     setNationRamError(null);
     nationRamLoadedRefKeyRef.current = null;
+    licensedKitsReqSeqRef.current += 1;
+    licensedKitsLoadedRefKeyRef.current = null;
+    setLicensedKitsState({ status: "idle" });
+    setLicensedKitsToggleError(null);
+    setTogglingLicensedKits(false);
   }, [entity?.refKey]);
+
+  const inspectLicensedKitsWithRetry = useCallback(
+    async (
+      targetRefKey: string,
+      reqSeq: number
+    ): Promise<LicensedKitsInspectState | null> => {
+      // FM27's native binding queue needs ~2.5-3s to settle right after loading a full club entity.
+      // Attempt 1 succeeds immediately when already settled; retries cover immediate post-load calls.
+      const delays = [0, 600, 900, 1100, 1200];
+      let lastRes: Awaited<ReturnType<typeof bridgeApi.inspectAction>> | null =
+        null;
+      for (let i = 0; i < delays.length; i += 1) {
+        if (delays[i] > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delays[i]));
+        }
+        if (licensedKitsReqSeqRef.current !== reqSeq) return null;
+        const res = await bridgeApi.inspectAction(
+          "TeamContainerAllowLicensedKits",
+          "ref",
+          targetRefKey
+        );
+        if (licensedKitsReqSeqRef.current !== reqSeq) return null;
+        lastRes = res;
+        const parsed = parseLicensedKitsInspectResponse(res);
+        if (parsed.status === "licensed" || parsed.status === "custom") {
+          return parsed;
+        }
+        if (res.code !== "action_unavailable") {
+          return parsed;
+        }
+      }
+      return parseLicensedKitsInspectResponse(lastRes);
+    },
+    []
+  );
+
+  const loadClubLicensedKitsStatus = useCallback(
+    async (force = false) => {
+      if (!entity || entity.kind !== "club" || !connected || readOnlyMode) return;
+      const targetRefKey = entity.refKey;
+      if (!force && licensedKitsLoadedRefKeyRef.current === targetRefKey) return;
+      licensedKitsLoadedRefKeyRef.current = targetRefKey;
+      const reqSeq = ++licensedKitsReqSeqRef.current;
+      setLicensedKitsState({ status: "loading" });
+      setLicensedKitsToggleError(null);
+      try {
+        const inspected = await inspectLicensedKitsWithRetry(
+          targetRefKey,
+          reqSeq
+        );
+        if (!inspected || licensedKitsReqSeqRef.current !== reqSeq) return;
+        setLicensedKitsState(inspected);
+      } catch (err) {
+        if (licensedKitsReqSeqRef.current !== reqSeq) return;
+        setLicensedKitsState({
+          status: "unavailable",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Không đọc được trạng thái áo đấu bản quyền từ FM27.",
+        });
+      }
+    },
+    [entity, connected, readOnlyMode, inspectLicensedKitsWithRetry]
+  );
+
+  const handleToggleLicensedKits = useCallback(
+    async (enableLicensed: boolean) => {
+      if (!entity || entity.kind !== "club" || !connected || readOnlyMode) return;
+      const targetRefKey = entity.refKey;
+      const expectedStatus = enableLicensed ? "licensed" : "custom";
+      const label = enableLicensed
+        ? "Bật lại áo đấu bản quyền"
+        : "Dùng màu áo tùy chỉnh";
+
+      setTogglingLicensedKits(true);
+      setLicensedKitsToggleError(null);
+      const reqSeq = ++licensedKitsReqSeqRef.current;
+
+      try {
+        // Re-check live FM27 state first so we never accidentally flip an already-matching toggle
+        const preCheck = await inspectLicensedKitsWithRetry(
+          targetRefKey,
+          reqSeq
+        );
+        if (!preCheck || licensedKitsReqSeqRef.current !== reqSeq) return;
+        if (preCheck.status === expectedStatus) {
+          licensedKitsLoadedRefKeyRef.current = targetRefKey;
+          setLicensedKitsState(preCheck);
+          onReload();
+          return;
+        }
+        if (preCheck.status !== "licensed" && preCheck.status !== "custom") {
+          licensedKitsLoadedRefKeyRef.current = targetRefKey;
+          setLicensedKitsState(preCheck);
+          setLicensedKitsToggleError(
+            preCheck.status === "unavailable"
+              ? preCheck.message
+              : "Không đọc được trạng thái áo đấu bản quyền từ FM27."
+          );
+          return;
+        }
+        if (!preCheck.canToggle) {
+          licensedKitsLoadedRefKeyRef.current = targetRefKey;
+          setLicensedKitsState(preCheck);
+          setLicensedKitsToggleError(
+            preCheck.hint || "FM27 đang khóa thao tác đổi trạng thái áo đấu bản quyền."
+          );
+          return;
+        }
+
+        if (onRunAction) {
+          await onRunAction(
+            "TeamContainerAllowLicensedKits",
+            label,
+            "ref",
+            targetRefKey,
+            undefined,
+            { canonical: true }
+          );
+        } else {
+          const res = await bridgeApi.runAction(
+            "TeamContainerAllowLicensedKits",
+            "ref",
+            targetRefKey,
+            undefined,
+            { canonical: true }
+          );
+          if (!res.ok) {
+            throw new Error(res.error || "Không thể chuyển trạng thái áo đấu bản quyền.");
+          }
+          onReload();
+        }
+
+        let inspected = await inspectLicensedKitsWithRetry(
+          targetRefKey,
+          reqSeq
+        );
+        if (!inspected || licensedKitsReqSeqRef.current !== reqSeq) return;
+
+        if (inspected.status !== expectedStatus) {
+          await new Promise((resolve) => setTimeout(resolve, 260));
+          if (licensedKitsReqSeqRef.current !== reqSeq) return;
+          inspected = await inspectLicensedKitsWithRetry(targetRefKey, reqSeq);
+          if (!inspected || licensedKitsReqSeqRef.current !== reqSeq) return;
+        }
+
+        licensedKitsLoadedRefKeyRef.current = targetRefKey;
+        setLicensedKitsState(inspected);
+        if (inspected.status !== expectedStatus) {
+          setLicensedKitsToggleError(
+            "FM27 chưa xác nhận đổi trạng thái áo bản quyền. Hãy thử kiểm tra lại."
+          );
+        }
+      } catch (err) {
+        if (licensedKitsReqSeqRef.current !== reqSeq) return;
+        setLicensedKitsToggleError(
+          err instanceof Error ? err.message : String(err)
+        );
+        // Re-sync live status so UI always reflects FM27 reality
+        try {
+          const synced = await inspectLicensedKitsWithRetry(
+            targetRefKey,
+            reqSeq
+          );
+          if (synced && licensedKitsReqSeqRef.current === reqSeq) {
+            setLicensedKitsState(synced);
+          }
+        } catch {
+          // keep current state on sync failure
+        }
+      } finally {
+        if (licensedKitsReqSeqRef.current === reqSeq) {
+          setTogglingLicensedKits(false);
+        }
+      }
+    },
+    [
+      entity,
+      connected,
+      readOnlyMode,
+      onRunAction,
+      onReload,
+      inspectLicensedKitsWithRetry,
+    ]
+  );
+
+  useEffect(() => {
+    const wantsKitStatus =
+      subTab === "club_kits" ||
+      subTab === "all" ||
+      filter.trim().length > 0;
+    if (
+      wantsKitStatus &&
+      entity?.kind === "club" &&
+      hasKitColors &&
+      connected &&
+      !readOnlyMode &&
+      licensedKitsLoadedRefKeyRef.current !== entity.refKey
+    ) {
+      void loadClubLicensedKitsStatus();
+    }
+  }, [
+    subTab,
+    filter,
+    entity?.kind,
+    entity?.refKey,
+    hasKitColors,
+    connected,
+    readOnlyMode,
+    loadClubLicensedKitsStatus,
+  ]);
 
   useEffect(() => {
     if (
@@ -1025,6 +1270,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     if (!pending) return;
     pendingColorCommitRef.current = null;
     setColorPickerPreview(null);
+    if (
+      pending.field.isKitColor &&
+      (!connected || readOnlyMode || (isClub && licensedKitsState.status === "licensed"))
+    ) {
+      return;
+    }
     const liveField =
       entity?.fields.find((item) => item.stableKey === pending.field.stableKey) ??
       pending.field;
@@ -2343,8 +2594,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // Global search across ALL tabs when filter is non-empty!
   const visibleFields = allDisplayableFields.filter((f) => {
     if (isSearching) {
+      const kitLabel = f.isKitColor || f.isKitField ? " Áo đấu" : "";
       return matchesQuery(
-        `${f.name} ${f.path} ${cleanPathLabel(f.path)} ${f.displayValue}`,
+        `${f.name} ${f.path} ${cleanPathLabel(f.path)} ${f.displayValue}${kitLabel}`,
         filter
       );
     }
@@ -3210,14 +3462,23 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setOptionalTickedOverride({});
     youthIntakeLoadedRefKeyRef.current = null;
     youthIntakeInFlightKeyRef.current = null;
+    licensedKitsLoadedRefKeyRef.current = null;
+    setLicensedKitsState({ status: "idle" });
+    setLicensedKitsToggleError(null);
     onReload();
   };
+
+  const kitColorsLockedByLicense = Boolean(
+    isClub && licensedKitsState.status === "licensed"
+  );
 
   // Shared context object passed cleanly to field row & attribute matrix renderers
   const fieldCtx: EntityFieldRenderContext = {
     entity,
     dark,
     connected,
+    readOnlyMode,
+    kitColorsLockedByLicense,
     currencySymbol,
     wagePeriod,
     heightUnit,
@@ -3696,6 +3957,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 {t.key === "club_teams" && (
                   <Users
                     className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`}
+                  />
+                )}
+                {t.key === "club_kits" && (
+                  <Shirt
+                    className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`}
+                    aria-hidden="true"
                   />
                 )}
                 {t.key === "nation_dual" && (
@@ -4208,6 +4475,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           onChangeCellField={commitFieldChange}
           onOpenRelatedEntity={onOpenRelatedEntity}
         />
+      ) : activeTabObj.key === "club_kits" && isClub && hasKitColors && !isSearching ? (
+        <ClubKitsPanel
+          ctx={fieldCtx}
+          kitFields={visibleFields}
+          licensedKitsState={licensedKitsState}
+          togglingLicensedKits={togglingLicensedKits}
+          licensedKitsToggleError={licensedKitsToggleError}
+          onRefreshLicensedKits={() => void loadClubLicensedKitsStatus(true)}
+          onToggleLicensedKits={(enableLicensed) =>
+            void handleToggleLicensedKits(enableLicensed)
+          }
+        />
       ) : activeTabObj.key === "positions" && isPlayer && !isSearching ? (
         <div className="space-y-2.5">
           <PitchVisualizer
@@ -4402,6 +4681,28 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               onApply={commitBatchChanges}
             />
           )}
+
+          {isClub &&
+            hasKitColors &&
+            (isSearching || activeTabObj.key === "all") &&
+            visibleFields.some((f) => f.isKitColor || f.isKitField) &&
+            (licensedKitsState.status === "licensed" ||
+              licensedKitsState.status === "custom") && (
+              <LicensedKitsBanner
+                clubName={entity.name}
+                dark={dark}
+                connected={connected}
+                readOnlyMode={readOnlyMode}
+                state={licensedKitsState}
+                toggling={togglingLicensedKits}
+                toggleError={licensedKitsToggleError}
+                onRefresh={() => void loadClubLicensedKitsStatus(true)}
+                onToggleLicensedKits={(enableLicensed) =>
+                  void handleToggleLicensedKits(enableLicensed)
+                }
+                compact
+              />
+            )}
 
           {visibleFields.length > 0 ? (
             renderCompactFieldPanels(

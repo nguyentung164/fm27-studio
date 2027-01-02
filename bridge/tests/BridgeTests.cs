@@ -126,6 +126,7 @@ namespace BridgeTests
             TestRecordEventHelper();
             TestPartnershipsTargetIndexAndStaleGuard();
             TestAutoSimHelperAndSafety();
+            TestClubKitFieldInclusionHelper();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -187,7 +188,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.9", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.9");
+            Equal("7.4.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.4.0");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -6498,6 +6499,18 @@ namespace BridgeTests
             Check(AutoSimHelper.ComputeEffectiveHasImmediateTask(true, true, "NeedAction", 1, true, false, 2), "Active NeedAction priority message with IsValid=true and 2 buttons IS an active task");
             Check(AutoSimHelper.ComputeEffectiveHasImmediateTask(true, true, "CanContinue", 0, true, false, 2), "Active priority message with IsValid=true and 2 buttons IS an active task");
             Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(false, true, "CanContinue", 0, false, false, 0), "HasTask=false is never an active task");
+        }
+
+        private static void TestClubKitFieldInclusionHelper()
+        {
+            Equal(true, KitTableExclusionHelper.IsIncludedClubKitFieldType(KitTableExclusionHelper.FieldTypeColor), "kit colour included");
+            Equal(true, KitTableExclusionHelper.IsIncludedClubKitFieldType(KitTableExclusionHelper.FieldTypeKitStyle), "kit style (33) included");
+            Equal(true, KitTableExclusionHelper.IsIncludedClubKitFieldType(1), "kit integer included");
+            Equal(true, KitTableExclusionHelper.IsIncludedClubKitFieldType(3), "kit bool included");
+            Equal(false, KitTableExclusionHelper.IsIncludedClubKitFieldType(KitTableExclusionHelper.FieldTypeList), "kit list handled separately");
+            Equal(false, KitTableExclusionHelper.IsIncludedClubKitFieldType(KitTableExclusionHelper.FieldTypeColoursExample), "colours_example excluded");
+            Equal(false, KitTableExclusionHelper.IsIncludedClubKitFieldType(KitTableExclusionHelper.FieldTypeDbRecord), "dbrecord excluded");
+            Equal(false, KitTableExclusionHelper.IsIncludedClubKitFieldType(null), "null fieldType excluded");
         }
     }
 }

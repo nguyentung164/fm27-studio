@@ -113,6 +113,10 @@ struct AssetIndex {
     /// Secondary player index by "first last" tokens for names with middle names
     players_first_last: HashMap<String, TextureEntry>,
     kits: HashMap<String, TextureEntry>,
+    /// Official FM27 2D generic kit style RGB mask templates (1..=56 shirts, shorts, socks + effect overlays)
+    kit_tpl_shirts: HashMap<u32, TextureEntry>,
+    kit_tpl_shorts: HashMap<String, TextureEntry>,
+    kit_tpl_socks: HashMap<String, TextureEntry>,
     /// Custom graphics pack base directories (referenced by index to avoid duplicating prefixes across 500k+ facepacks)
     custom_dirs: Vec<PathBuf>,
     /// Custom graphics pack index: (kind_id, uid) -> (dir_idx, priority_score, relative `from` path/stem resolved lazily on demand)
@@ -349,6 +353,65 @@ pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8
 
     let idx = index();
 
+    // 0) Official FM27 2D generic kit RGB mask templates (never overridden by custom club packs)
+    if matches!(kind, "kit_tpl_shirt" | "kit_tpl_shorts" | "kit_tpl_socks") {
+        let entry_opt = match kind {
+            "kit_tpl_shirt" => {
+                let style_id = if uid >= 1 && uid <= 999 { uid as u32 } else { 1 };
+                idx.kit_tpl_shirts
+                    .get(&style_id)
+                    .or_else(|| idx.kit_tpl_shirts.get(&1))
+            }
+            "kit_tpl_shorts" => {
+                let key = if norm_name == "effect" { "effect" } else { "10" };
+                idx.kit_tpl_shorts.get(key)
+            }
+            "kit_tpl_socks" => {
+                if norm_name == "effect" {
+                    idx.kit_tpl_socks.get("effect")
+                } else {
+                    let mapped = if (10..=14).contains(&uid) {
+                        uid.to_string()
+                    } else if (1..=5).contains(&uid) {
+                        (uid + 9).to_string()
+                    } else {
+                        "10".to_string()
+                    };
+                    idx.kit_tpl_socks
+                        .get(&mapped)
+                        .or_else(|| idx.kit_tpl_socks.get("10"))
+                }
+            }
+            _ => None,
+        };
+        if let Some(entry) = entry_opt {
+            let bundle_key = format!("bundle:{}:{}", entry.bundle_idx, entry.stream_offset);
+            {
+                let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hit) = guard.get(&bundle_key) {
+                    return Some(hit);
+                }
+            }
+            if let Some(png_bytes) = decode_bundle_texture_to_png(&idx.bundles[entry.bundle_idx], entry) {
+                if current_generation() == gen_start {
+                    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                    if current_generation() == gen_start {
+                        guard.put(bundle_key, png_bytes.clone(), "image/png");
+                        guard.put(cache_key, png_bytes.clone(), "image/png");
+                    }
+                }
+                return Some((png_bytes, "image/png"));
+            }
+        }
+        if current_generation() == gen_start {
+            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+            if current_generation() == gen_start {
+                guard.put_miss(cache_key);
+            }
+        }
+        return None;
+    }
+
     // 1) Custom graphics pack by UID (highest priority — respects user facepacks/logopacks!)
     if uid > 0 {
         let kind_id = custom_kind_id(kind);
@@ -475,6 +538,9 @@ fn normalize_kind(raw: &str) -> &'static str {
         "kit" | "kit_home" | "home_kit" => "kit",
         "kit_away" | "away_kit" => "kit_away",
         "kit_third" | "third_kit" => "kit_third",
+        "kit_tpl_shirt" => "kit_tpl_shirt",
+        "kit_tpl_shorts" => "kit_tpl_shorts",
+        "kit_tpl_socks" => "kit_tpl_socks",
         _ => "person",
     }
 }
@@ -1233,6 +1299,19 @@ fn build_asset_index() -> AssetIndex {
                                 }
                             }
                             "kit" => {
+                                if fname == "kits2d-default_assets_all.bundle" {
+                                    if let Some(stem) = raw_name.strip_suffix("-0") {
+                                        if let Ok(style_num) = stem.parse::<u32>() {
+                                            idx.kit_tpl_shirts.entry(style_num).or_insert_with(|| tex.clone());
+                                        }
+                                    }
+                                } else if fname == "kits2d-shorts_assets_all.bundle" {
+                                    let k = raw_name.trim().to_ascii_lowercase();
+                                    idx.kit_tpl_shorts.entry(k).or_insert_with(|| tex.clone());
+                                } else if fname == "kits2d-socks_assets_all.bundle" {
+                                    let k = raw_name.trim().to_ascii_lowercase();
+                                    idx.kit_tpl_socks.entry(k).or_insert_with(|| tex.clone());
+                                }
                                 idx.kits.entry(norm.clone()).or_insert_with(|| tex.clone());
                                 let plain = strip_punctuation_spaces(&norm);
                                 if plain != norm {
@@ -2704,5 +2783,31 @@ mod tests {
         assert!(resolve_image("kit", 37087229, "3D Only Club").is_none());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolves_real_fm27_2d_kit_templates_if_installed() {
+        let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let status = rescan_assets();
+        if !status.detected {
+            return;
+        }
+        let (shirt1, mime1) = resolve_image("kit_tpl_shirt", 1, "").expect("shirt style 1");
+        assert_eq!(mime1, "image/png");
+        assert!(shirt1.len() > 2000 && &shirt1[0..4] == b"\x89PNG");
+
+        let (shirt25, mime25) = resolve_image("kit_tpl_shirt", 25, "").expect("shirt style 25");
+        assert_eq!(mime25, "image/png");
+        assert!(shirt25.len() > 2000 && &shirt25[0..4] == b"\x89PNG");
+
+        let (shorts, _) = resolve_image("kit_tpl_shorts", 10, "").expect("shorts mask");
+        assert!(shorts.len() > 500 && &shorts[0..4] == b"\x89PNG");
+        let (shorts_fx, _) = resolve_image("kit_tpl_shorts", 0, "effect").expect("shorts effect");
+        assert!(shorts_fx.len() > 500 && &shorts_fx[0..4] == b"\x89PNG");
+
+        let (socks, _) = resolve_image("kit_tpl_socks", 1, "").expect("socks mask 1->10");
+        assert!(socks.len() > 500 && &socks[0..4] == b"\x89PNG");
+        let (socks_fx, _) = resolve_image("kit_tpl_socks", 0, "effect").expect("socks effect");
+        assert!(socks_fx.len() > 500 && &socks_fx[0..4] == b"\x89PNG");
     }
 }

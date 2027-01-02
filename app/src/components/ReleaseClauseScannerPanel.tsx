@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Building2,
-  ChevronDown,
   Flame,
   Loader2,
   RefreshCw,
@@ -560,20 +559,16 @@ export const ReleaseClauseScannerPanel: React.FC<
             <label className="text-[11px] font-medium ink-muted block">
               Phí phá vỡ tối đa
             </label>
-            <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <AppSelect
-                value={String(filter.maxFee)}
-                onChange={(v) => updateFilter({ maxFee: Number(v) || 0 })}
-                options={FEE_CAP_PRESETS.map((cap) => ({
-                  value: String(cap),
-                  label: cap === 0 ? "Mọi mức phí" : `≤ ${formatMoney(cap, currencySymbol)}`,
-                }))}
-                aria-label="Phí phá vỡ tối đa"
-                hideChevron
-                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
-              />
-              <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
-            </div>
+            <AppSelect
+              value={String(filter.maxFee)}
+              onChange={(v) => updateFilter({ maxFee: Number(v) || 0 })}
+              options={FEE_CAP_PRESETS.map((cap) => ({
+                value: String(cap),
+                label: cap === 0 ? "Mọi mức phí" : `≤ ${formatMoney(cap, currencySymbol)}`,
+              }))}
+              aria-label="Phí phá vỡ tối đa"
+              className="w-full h-9 surface-well rounded-xl px-3 text-xs font-semibold ink-primary outline-none"
+            />
           </div>
 
           {/* Min PA */}
@@ -631,17 +626,13 @@ export const ReleaseClauseScannerPanel: React.FC<
             <label className="text-[11px] font-medium ink-muted block">
               Loại điều khoản
             </label>
-            <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <AppSelect
-                value={filter.clauseType}
-                onChange={(v) => updateFilter({ clauseType: v })}
-                options={RELEASE_CLAUSE_TYPE_OPTIONS.map((opt) => ({ value: opt.code, label: opt.label }))}
-                aria-label="Loại điều khoản"
-                hideChevron
-                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
-              />
-              <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
-            </div>
+            <AppSelect
+              value={filter.clauseType}
+              onChange={(v) => updateFilter({ clauseType: v })}
+              options={RELEASE_CLAUSE_TYPE_OPTIONS.map((opt) => ({ value: opt.code, label: opt.label }))}
+              aria-label="Loại điều khoản"
+              className="w-full h-9 surface-well rounded-xl px-3 text-xs font-semibold ink-primary outline-none"
+            />
           </div>
 
           {/* Sort */}
@@ -649,21 +640,17 @@ export const ReleaseClauseScannerPanel: React.FC<
             <label className="text-[11px] font-medium ink-muted block">
               Sắp xếp theo
             </label>
-            <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <AppSelect
-                value={filter.sortBy}
-                onChange={(v) =>
-                  updateFilter({
-                    sortBy: v as ReleaseClauseSortBy,
-                  })
-                }
-                options={SORT_OPTIONS}
-                aria-label="Sắp xếp theo"
-                hideChevron
-                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
-              />
-              <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
-            </div>
+            <AppSelect
+              value={filter.sortBy}
+              onChange={(v) =>
+                updateFilter({
+                  sortBy: v as ReleaseClauseSortBy,
+                })
+              }
+              options={SORT_OPTIONS}
+              aria-label="Sắp xếp theo"
+              className="w-full h-9 surface-well rounded-xl px-3 text-xs font-semibold ink-primary outline-none"
+            />
           </div>
 
           {/* Toggles */}

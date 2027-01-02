@@ -6,7 +6,6 @@ import {
   Briefcase,
   Building2,
   CalendarClock,
-  ChevronDown,
   CloudSun,
   Compass,
   Database,
@@ -1208,21 +1207,17 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Ngân sách tối đa
                 </label>
-                <div className="relative h-9 surface-well rounded-xl flex items-center">
-                  <AppSelect
-                    value={String(filter.maxFee)}
-                    onChange={(v) =>
-                      setFilter((prev) => ({
-                        ...prev,
-                        maxFee: Number(v) || 0,
-                      }))
-                    }
-                    options={BUDGET_PRESETS.map((b) => ({ value: String(b.value), label: b.label }))}
-                    hideChevron
-                    className="w-full h-full bg-transparent pl-3 pr-7 py-0 text-[12.5px] leading-none font-semibold ink-primary outline-none"
-                  />
-                  <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5 shrink-0" />
-                </div>
+                <AppSelect
+                  value={String(filter.maxFee)}
+                  onChange={(v) =>
+                    setFilter((prev) => ({
+                      ...prev,
+                      maxFee: Number(v) || 0,
+                    }))
+                  }
+                  options={BUDGET_PRESETS.map((b) => ({ value: String(b.value), label: b.label }))}
+                  className="w-full h-9 surface-well rounded-xl px-3 text-[12.5px] leading-none font-semibold ink-primary outline-none"
+                />
               </div>
 
               {/* Contract Months */}
@@ -1230,21 +1225,17 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Hạn HĐ
                 </label>
-                <div className="relative h-9 surface-well rounded-xl flex items-center">
-                  <AppSelect
-                    value={String(filter.contractMonths)}
-                    onChange={(v) =>
-                      setFilter((prev) => ({
-                        ...prev,
-                        contractMonths: Number(v) || 12,
-                      }))
-                    }
-                    options={CONTRACT_PRESETS.map((c) => ({ value: String(c.value), label: `${c.value}t` }))}
-                    hideChevron
-                    className="w-full h-full bg-transparent pl-2.5 pr-6 py-0 text-[12.5px] leading-none font-semibold ink-primary outline-none"
-                  />
-                  <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2 shrink-0" />
-                </div>
+                <AppSelect
+                  value={String(filter.contractMonths)}
+                  onChange={(v) =>
+                    setFilter((prev) => ({
+                      ...prev,
+                      contractMonths: Number(v) || 12,
+                    }))
+                  }
+                  options={CONTRACT_PRESETS.map((c) => ({ value: String(c.value), label: `${c.value}t` }))}
+                  className="w-full h-9 surface-well rounded-xl px-2.5 text-[12.5px] leading-none font-semibold ink-primary outline-none"
+                />
               </div>
 
               {/* Scan Action Button */}

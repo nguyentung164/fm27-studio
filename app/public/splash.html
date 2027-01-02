@@ -295,33 +295,24 @@
       .emblem {
         width: 58px;
         height: 58px;
-        border-radius: 16px;
-        background: linear-gradient(145deg, #34ee80 0%, #16b85a 65%, #0e9447 100%);
-        color: #03150a;
+        border-radius: 15px;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        font-weight: 900;
+        overflow: hidden;
         box-shadow:
-          0 16px 34px -8px rgba(34, 211, 107, 0.58),
-          inset 0 1px 0 rgba(255, 255, 255, 0.5);
+          0 16px 34px -8px rgba(34, 211, 107, 0.52),
+          0 0 0 1px rgba(52, 238, 128, 0.25);
         position: relative;
         z-index: 2;
       }
 
-      .emblem-num {
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: -0.06em;
-      }
-
-      .emblem-sub {
-        font-size: 7.5px;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
-        opacity: 0.85;
-        margin-top: 2px;
+      .emblem-img {
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+        pointer-events: none;
       }
 
       .brand-titles {
@@ -803,15 +794,14 @@
               <circle cx="40" cy="5" r="2.5" fill="#52f094" />
             </svg>
             <div class="emblem">
-              <span class="emblem-num">27</span>
-              <span class="emblem-sub">Studio</span>
+              <img src="/logo.png" alt="FM27 Studio" class="emblem-img" draggable="false" />
             </div>
           </div>
 
           <div class="brand-titles" data-tauri-drag-region>
             <div class="title-row">
               <h1 class="title">FM27 Studio</h1>
-              <span class="ver-badge" id="verBadge">v7.3.9</span>
+              <span class="ver-badge" id="verBadge">v7.4.0</span>
             </div>
             <p class="subtitle">
               In-Game Editor · Genie Scout · Auto-Sim<br />

@@ -88,6 +88,21 @@ namespace FM27StudioBridge
             }
         }
 
+        private bool TryReadBoundKitColor(FieldRecord rec, out Color32 color)
+        {
+            color = default;
+            if (!rec.HasPropKey || rec.OwnerScope == null || rec.OwnerScope.IsDisposed) return false;
+
+            var key = rec.PropKey;
+            var value = _bindings.Get(ref key);
+            if (value == null || value.IsNull) return false;
+            var record = value.Get()?.TryCast<DynamicReference>();
+            if (record != null && !record.TryGetValue(GetCachedPropertyId("PropertyValue"), out value))
+                return false;
+
+            return value != null && !value.IsNull && value.TryGet<Color32>(out color);
+        }
+
         private bool ApplySingleFieldWrite(FieldRecord rec, string valStr, out string err, out string code)
         {
             err = null;
@@ -168,8 +183,18 @@ namespace FM27StudioBridge
                 {
                     if (!ColorWriteHelper.TryParseHexColor(valStr, out colorR, out colorG, out colorB, out err))
                         return false;
+                    byte alpha = 255;
+                    if (rec.IsKitColor)
+                    {
+                        if (!TryReadBoundKitColor(rec, out var originalColor))
+                        {
+                            err = "FM27 did not return the current kit colour";
+                            return false;
+                        }
+                        alpha = originalColor.a;
+                    }
                     isColorWrite = true;
-                    tv = TypedValue.Create<UnityEngine.Color32>(new UnityEngine.Color32(colorR, colorG, colorB, 255));
+                    tv = TypedValue.Create<Color32>(new Color32(colorR, colorG, colorB, alpha));
                 }
                 else
                 {
@@ -770,6 +795,11 @@ namespace FM27StudioBridge
                         // Fallback full/targeted section walk WITH instant pidMatch short-circuit
                         Action runFallbackWalk = () =>
                         {
+                            if (targetRec.IsKitField)
+                            {
+                                finishRefresh(false, "Kit field changed; reload the club before editing");
+                                return;
+                            }
                             EditorFieldReference pidMatch = null;
                             var nameCandidates = new List<(int order, EditorFieldReference fRef)>();
                             int candSeq = 0;
@@ -965,6 +995,25 @@ namespace FM27StudioBridge
                                             ? fields[targetRec.LeafIndex]
                                             : null;
 
+                                        if (targetRec.IsKitField)
+                                        {
+                                            if (candidate == null) { runFallbackWalk(); return; }
+                                            BindObjProps(candidate, new List<string> { "Name", "Type", "IsReadOnly" }, 350, false, (metadata, ____) =>
+                                            {
+                                                var typeValue = metadata.GetValueOrDefault("Type");
+                                                int? type = KitTableExclusionHelper.ParseFieldType(TvToLong(typeValue), TvToStr(typeValue));
+                                                if (type != targetRec.FieldType
+                                                    || TvToBool(metadata.GetValueOrDefault("IsReadOnly"))
+                                                    || !string.Equals(TvToStr(metadata.GetValueOrDefault("Name")), targetRec.Name, StringComparison.Ordinal))
+                                                {
+                                                    runFallbackWalk();
+                                                    return;
+                                                }
+                                                RebindSingleFieldIntoRecord(candidate, freshEditor, freshScope, targetRec, finishRefresh);
+                                            });
+                                            return;
+                                        }
+
                                         if (!string.IsNullOrEmpty(targetRec.FieldPersistentId))
                                         {
                                             if (candidate != null && string.Equals(SafePersistentId(candidate), targetRec.FieldPersistentId, StringComparison.Ordinal))
@@ -1007,14 +1056,28 @@ namespace FM27StudioBridge
                                     return;
                                 }
 
-                                // Intermediate section hop: bind ONLY the exact child list prop ("Sections" or "SegmentedSections")
                                 string nextProp = !string.IsNullOrEmpty(hops[hopIdx].ListProp) ? hops[hopIdx].ListProp : "Sections";
                                 int nextIdx = hops[hopIdx].Index;
-                                BindObjProps(curSec, new List<string> { nextProp }, 350, true, (sv, ___) =>
+                                var hop = hops[hopIdx - 1];
+                                bool checkKitNode = targetRec.IsKitField && hop.KitNodeName != null;
+                                var props = new List<string> { nextProp };
+                                if (checkKitNode)
+                                {
+                                    props.Add("Name");
+                                    props.Add("IsReadOnly");
+                                    if (hop.ListProp == "Rows") props.Add("RowName");
+                                }
+                                BindObjProps(curSec, props, 350, true, (sv, ___) =>
                                 {
                                     if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
                                     {
                                         finishRefresh(false, "Entity session expired during refresh");
+                                        return;
+                                    }
+                                    if (checkKitNode && (TvToBool(sv.GetValueOrDefault("IsReadOnly"))
+                                        || !string.Equals(hop.ListProp == "Rows" ? ReadKitRowName(sv) : TvToStr(sv.GetValueOrDefault("Name")), hop.KitNodeName, StringComparison.Ordinal)))
+                                    {
+                                        runFallbackWalk();
                                         return;
                                     }
                                     var nextList = sv.TryGetValue(nextProp, out var ntv) ? ExtractRefList(ntv) : new List<EditorFieldReference>();
@@ -1136,6 +1199,81 @@ namespace FM27StudioBridge
 
                     WaitForWriteSettle(new List<FieldRecord> { rec }, () =>
                     {
+                        if (rec.IsKitColor)
+                        {
+                            // Rebind to verify the stored colour independently of the write's binding value.
+                            RefreshFieldHandleForWrite(rec, (refreshOk, refreshError) =>
+                            {
+                                if (!refreshOk)
+                                {
+                                    onDone(false, "", "", refreshError ?? "FM27 chưa xác nhận màu áo đã đổi", "write_rejected");
+                                    return;
+                                }
+
+                                string actual = "";
+                                try
+                                {
+                                    if (TryReadBoundKitColor(rec, out var color))
+                                        actual = ColorWriteHelper.FormatHexColor(color.r, color.g, color.b);
+                                }
+                                catch (Exception ex) { Plugin.WriteLog($"Kit colour readback warning ({rec.Name}): {ex.Message}"); }
+
+                                ColorWriteHelper.TryParseHexColor(val, out byte r, out byte g, out byte b, out _);
+                                if (string.Equals(actual, ColorWriteHelper.FormatHexColor(r, g, b), StringComparison.Ordinal))
+                                {
+                                    rec.Value = actual;
+                                    rec.DisplayValue = actual;
+                                    onDone(true, actual, actual, null, null);
+                                }
+                                else if (attempt == 0)
+                                {
+                                    runAttempt(1);
+                                }
+                                else
+                                {
+                                    onDone(false, actual, actual, "FM27 chưa xác nhận màu áo đã đổi", "write_rejected");
+                                }
+                            });
+                            return;
+                        }
+
+                        if (rec.IsKitField && !rec.IsKitColor)
+                        {
+                            RefreshFieldHandleForWrite(rec, (refreshOk, refreshError) =>
+                            {
+                                if (!refreshOk)
+                                {
+                                    onDone(false, "", "", refreshError ?? "FM27 chưa xác nhận thông số áo đấu đã đổi", "write_rejected");
+                                    return;
+                                }
+
+                                string actualVal = rec.Value ?? "";
+                                string actualDisp = rec.DisplayValue ?? actualVal;
+                                try
+                                {
+                                    ReadBackFieldSync(rec, val, out actualVal, out actualDisp);
+                                }
+                                catch (Exception ex) { Plugin.WriteLog($"Kit field readback warning ({rec.Name}): {ex.Message}"); }
+
+                                bool matched = string.Equals((actualVal ?? "").Trim(), (val ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+                                if (matched)
+                                {
+                                    rec.Value = actualVal;
+                                    rec.DisplayValue = actualDisp;
+                                    onDone(true, actualVal, actualDisp, null, null);
+                                }
+                                else if (attempt == 0)
+                                {
+                                    runAttempt(1);
+                                }
+                                else
+                                {
+                                    onDone(false, actualVal, actualDisp, "FM27 chưa xác nhận thông số áo đấu đã đổi", "write_rejected");
+                                }
+                            });
+                            return;
+                        }
+
                         string currentVal = val;
                         string currentDisplay = val;
                         try
